@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from svitlo_notifier.bot import CLEAN_AFTER, Bot, BotState, Subscription
@@ -50,6 +51,17 @@ class CleanChatsTests(unittest.TestCase):
         self.bot.process_updates([{"update_id": 1, "message": {"chat": {"id": 7}, "message_id": 12,
                                                               "text": "/stop", "date": 10}}], now=11)
         self.assertNotIn("7", self.state.history)
+
+    def test_stop_deletes_the_recent_messages_before_forgetting_them(self):
+        # Owner, 28.11: after /stop the older messages stayed for good, because their ids were forgotten.
+        now = int(time.time())
+        self.state.history["7"] = [[11, now - 49 * HOUR], [12, now - 40 * HOUR], [13, now - HOUR]]
+        self.bot.process_updates([{"update_id": 1, "message": {"chat": {"id": 7}, "message_id": 14,
+                                                              "text": "/stop", "date": now}}], now=now)
+        self.assertEqual(sorted(m for _c, m in self.deleted), [12, 13, 14],
+                         "everything under 48 h, the /stop message too; 11 is too old for Telegram")
+        self.assertNotIn("7", self.state.history, "and nothing is remembered afterwards")
+        self.assertNotIn("7", self.state.subs)
 
     def test_history_survives_save_and_load(self):
         self.state.history["7"] = [[11, 123]]

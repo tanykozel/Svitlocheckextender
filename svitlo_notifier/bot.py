@@ -164,17 +164,23 @@ def name_of(option: dict) -> str:
     return html.unescape(str(option.get("name", "")))
 
 
+def fold(text: str) -> str:
+    """For name search only: normalized, and without apostrophes, so «Лукяненка» finds «Лук'яненка»
+    (owner, 28.11: on a phone people often skip the apostrophe)."""
+    return normalize(text).replace("'", "")
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(r"[\w']+", normalize(text))
+    return re.findall(r"\w+", fold(text))
 
 
 def match(options: list[dict], query: str) -> list[dict]:
     """Exact name wins; then names containing the typed text; then names where every typed word starts a
     word of the name, in any order ("в карпенка" or "карпенка вас" -> "вул. Василя Карпенка")."""
-    q = normalize(html.unescape(query))
+    q = fold(html.unescape(query))
     if not q:
         return []
-    names = [(o, normalize(name_of(o))) for o in options]
+    names = [(o, fold(name_of(o))) for o in options]
     exact = [o for o, n in names if n == q]
     if exact:
         return exact
@@ -453,6 +459,9 @@ def split_street_text(sub: "Subscription", rows: list[dict]) -> str:
 # ZTOE's own wording for 0.0 on its address search page (owner's screenshot, 19.10)
 WATCHING = ("за даними Житомиробленерго, в цей час не вимикається, за винятком випадків аварійних відключень - "
             "черги немає 💡 Я перевіряю адресу кожні 2 години й повідомлю, щойно з'явиться черга.")
+# Owner, 28.11: when ZTOE does not answer a subscriber's /schedule or /status.
+ZTOE_DOWN = ("Не вдалося отримати графік від Житомиробленерго 😕 Спробуй трохи пізніше.\n"
+             f"Повний графік: {SCHEDULE_URL}")
 NOT_UNDERSTOOD = "Я тебе не розумію 🙈 Обери команду з меню ☰ (кнопка «Menu» внизу) або надішли /help."
 
 HELP = (
@@ -554,6 +563,19 @@ class Bot:
     def _remember(self, chat: str, message_id: int, at: float) -> None:
         self.state.history.setdefault(chat, []).append([message_id, int(at)])
 
+    def wipe_chat(self, chat: str, now: float | None = None) -> int:
+        """/stop: delete every message of the chat that Telegram still lets a bot delete (under 48 h),
+        before its ids are forgotten. Without this, everything before /stop stayed in the chat for good."""
+        now = time.time() if now is None else now
+        deleted = 0
+        for message_id, at in self.state.history.pop(chat, []):
+            if now - at < 48 * 3600 and self._delete(int(chat), message_id):
+                deleted += 1
+        self.state.keyboards.pop(chat, None)
+        if deleted:
+            self.stats["outcome:messages_cleaned"] += deleted
+        return deleted
+
     def clean_chats(self, now: float | None = None) -> int:
         """Delete messages older than CLEAN_AFTER (both sides), so every chat keeps only the last ~2 days."""
         now = time.time() if now is None else now
@@ -600,6 +622,7 @@ class Bot:
             self.state.sessions.pop(chat, None)
             self.state.keyboards.pop(chat, None)
             self.state.seen.pop(chat_tag(chat), None)  # /stop: nothing about this chat is kept
+            self.wipe_chat(chat)  # owner, 28.11: the chat is cleaned now, not left as it is
             self.send(chat_id, "Добре, більше не турбуватиму 💤 Я видалила твою адресу й налаштування. "
                                "Захочеш повернути мене - надішли /start.", None)
             self.state.history.pop(chat, None)  # after the reply, so not even its id is kept
@@ -904,7 +927,7 @@ class Bot:
     def _pick(self, chat_id: int, found: list[dict], prefix: str, chosen: Callable[[int, str], None], what: str,
               options: list[dict] | None = None, query: str = "") -> None:
         session = self._session(str(chat_id))
-        exact = bool(found) and normalize(name_of(found[0])) == normalize(html.unescape(query))
+        exact = bool(found) and fold(name_of(found[0])) == fold(html.unescape(query))
         if prefix == "s" and query and not exact and len(found) <= MAX_BUTTONS:
             # A street is never picked from a partial or misspelt name: the right full names are offered as
             # buttons and the person taps theirs («Паражвнова» -> [вул. Сергія Параджанова]).
@@ -1117,8 +1140,11 @@ class Bot:
                 chat_id = _chat_of(update)
                 print(f"warning: update {update.get('update_id')} failed: {exc}")
                 if chat_id is not None:
-                    self.send(chat_id, "Ой, щось пішло не так під час пошуку 😕 Спробуй /start трохи пізніше.",
-                              None)
+                    if isinstance(exc, ApiError) and self._request_kind(update) in ("/schedule", "/status"):
+                        self.send(chat_id, ZTOE_DOWN, None)  # not a search, and /start would not help
+                    else:
+                        self.send(chat_id, "Ой, щось пішло не так під час пошуку 😕 Спробуй /start трохи пізніше.",
+                                  None)
 
     def _request_kind(self, update: dict) -> str:
         if "callback_query" in update:
