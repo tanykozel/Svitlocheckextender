@@ -29,25 +29,33 @@ All requests are HTTPS `GET`, JSON responses, User-Agent
 | R4 | Town list | `…/api-city.php?rem_id=` | `id, name, rem_id` | Address quiz | At most once a day per district (cached) | Districts used |
 | R5 | Street list | `…/api-street.php?city_id=` | `id, name` | Address quiz | At most once a day per town (cached) | Towns used |
 | R6 | Houses (quiz) | `…/api-address.php?street_id=` | As R2, to find the person's queue | Address quiz | Once per new user (1–2 requests) | New users |
-| R7 | **Emergency outages** | `api-ztoe-poweron.inneti.net/api/pw_accidents?otg.id=&city.id=&street.id=` | Current emergency outages on a street | Background timer | **Every 15 min per street** (was 10 until 28.11) | Different streets |
+| R7 | **Emergency outages** | `api-ztoe-poweron.inneti.net/api/pw_accidents?typeOff=…` (whole oblast, emergencies only) or `…?otg.id=&city.id=&street.id=` (one street) | Current emergency outages | Background timer | **Every 15 min**: whichever takes fewer requests, the whole oblast (a few pages of 30) or one per street | Number of emergencies in the oblast, not users |
 | R8 | Emergency address link | `…/pw_otgs`, `…/pw_cities`, `…/pw_streets` | Link an address to the emergency service once | New address | Once per address (retried daily if no match) | New addresses |
 
 ## 4. As-is: request volume per 24 hours (15-minute interval)
 
-Formula: R1 = 96 × queues · R2 = 12 × streets · R7 = 96 × streets · R3–R6, R8 = a few per new user.
+Formula: R1 = 96 × queues · R2 = 12 × streets · R7 = 96 × min(streets, pages of oblast emergencies + 1) · R3–R6,
+R8 = a few per new user. On 28.11 the oblast had 120 emergencies = 4 pages + 1 = **5 requests per check**.
 
 | Scenario | Queues | Streets (est.) | **`www.ztoe.com.ua`** (R1–R6) | Emergency service (R7–R8) |
 |---|---|---|---|---|
-| **Now** (11 users) | 3 | ~7 | 288 + 84 + ~10 ≈ **380 / day (~16 / hour)** | ~670 / day (~28 / hour) |
-| 100 users | 12 (max) | ~60 | 1,152 + 720 + ~30 ≈ **1,900 / day (~1.3 / min)** | ~5,760 / day (~4 / min) |
-| 1,000 users | 12 (max) | ~400 | 1,152 + 4,800 + ~100 ≈ **6,050 / day (~4 / min)** | ~38,400 / day (~27 / min) |
+| **Now** (11 users) | 3 | ~7 | 288 + 84 + ~10 ≈ **380 / day (~16 / hour)** | ~480 / day (~20 / hour) |
+| 100 users | 12 (max) | ~60 | 1,152 + 720 + ~30 ≈ **1,900 / day (~1.3 / min)** | ~480 / day |
+| 1,000 users | 12 (max) | ~400 | 1,152 + 4,800 + ~100 ≈ **6,050 / day (~4 / min)** | ~480 / day |
+
+Emergencies at ~120 in the oblast; on a day with many more, the bot switches to one request per street whenever that
+is cheaper, so R7 never costs more than before.
+
+**Back-off:** after 2 failed requests in a row, a service (schedule site or emergency service) is paused for 15 minutes,
+then tried once; while it does not answer, the bot makes ~4 requests an hour to it instead of one every minute.
 
 Key facts for ZTOE:
 - **The schedule load (R1) does not grow with users:** one request per queue, whatever the number of people in it, and
   there are at most 12 queues, so at most **1,152 schedule requests a day**.
 - Each request is one small JSON file, the same one ZTOE's own page loads. One person opening the schedule page in a
   browser makes dozens of requests (page, scripts, images), and the bot saves its subscribers from doing that.
-- What grows with users is per street: R2 (every 2 h, can be relaxed to 6 h) and R7 (emergencies; see 5.3).
+- What grows with users is per street: R2 (every 2 h, can be relaxed to 6 h). R7 (emergencies) no longer grows:
+  the bot reads the oblast's emergency list (filtered by the service) when that is cheaper.
 
 ## 5. To-be: the official feed we would like (proposal)
 
@@ -109,3 +117,4 @@ street:** at 1,000 users that is 96 requests a day instead of ~38,400.
 | Date | Change |
 |---|---|
 | 28.11.2026 | Draft 1. Interval for R1 and R7 lowered from every 10 to every 15 minutes (owner). |
+| 28.11.2026 | R7 reads the whole oblast's emergencies when cheaper (owner's tests: the service filters by type; 120 emergencies, 30 per page). Back-off after failures. |

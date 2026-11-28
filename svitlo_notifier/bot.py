@@ -346,6 +346,14 @@ class Subscription:
                    {str(k): str(v) for k, v in raw.get("em_sent", {}).items()})
 
 
+def _ref_id(ref) -> str:
+    """The id of a linked record in the emergency service's JSON: an object with "id", or an IRI like
+    "/api/pw_streets/7"."""
+    if isinstance(ref, dict):
+        return str(ref.get("id", ""))
+    return str(ref or "").rstrip("/").rsplit("/", 1)[-1]
+
+
 def label_without_house(label: str, house: str) -> str:
     """Data minimisation (16.10): labels show town and street only. Older labels ended with the house number."""
     if house and " " in label:
@@ -501,6 +509,7 @@ class Bot:
         self._show_choice = show_choice
         self.emergency = emergency  # ZTOE's emergency-outage service; None = emergency alerts off
         self.emergency_every = timedelta(minutes=15)  # owner, 28.11 (was 10)
+        self._oblast_retry_at: datetime | None = None  # when to try the oblast-wide check again (None = now)
         self._echo: dict[str, str] = {}  # chat -> «✅ official name» to put on top of the next message
         self._delete = delete
         self.state = state
@@ -1016,19 +1025,12 @@ class Bot:
         if self.state.emergency_at and now - datetime.fromisoformat(self.state.emergency_at) < self.emergency_every:
             return 0
         self.state.emergency_at = now.isoformat()
-        by_link: dict[str, list | None] = {}
+        linked = [(chat, sub) for chat, sub in list(self.state.subs.items())
+                  if sub.street_id and self._link_emergency(sub, now)]
+        by_link = self._fetch_emergencies({sub.em_link for _chat, sub in linked}, now)
         sent = 0
-        for chat, sub in list(self.state.subs.items()):
-            if not sub.street_id or not self._link_emergency(sub, now):
-                continue
-            if sub.em_link not in by_link:
-                try:
-                    by_link[sub.em_link] = emergencies(self.emergency.accidents(*sub.em_link.split("|")))
-                except ApiError as exc:
-                    self.stats["failure:ztoe_emergency"] += 1
-                    print(f"warning: emergency outages unavailable: {exc}")  # no address in logs
-                    by_link[sub.em_link] = None
-            found = by_link[sub.em_link]
+        for chat, sub in linked:
+            found = by_link.get(sub.em_link)
             if found is None:
                 continue
             mine = [e for e in found if not sub.house or sub.house in {house_key(h) for h in e.houses}]
@@ -1060,6 +1062,43 @@ class Bot:
             sub.em_sent = {s: ",".join(u) for s, u in known.items()
                            if s in latest or not emergency_over(f"{s}|{u[-1]}", now - EMERGENCY_GRACE)}
         return sent
+
+    def _fetch_emergencies(self, links: set[str], now: datetime) -> dict[str, list | None]:
+        """Emergencies for each linked address («otg|city|street,street»), whichever way takes fewer requests
+        (owner, 28.11): one request per street, or every emergency in the oblast at once (a few pages, the same
+        cost for any number of subscribers), picked out by street here. None for a link = unavailable this time."""
+        per_street = sum(len(link.split("|")[2].split(",")) for link in links)
+        whole = getattr(self.emergency, "oblast_accidents", None)
+        if whole is not None and per_street > len(getattr(self.emergency, "EMERGENCY_FILTERS", ())) \
+                and (self._oblast_retry_at is None or now >= self._oblast_retry_at):
+            try:
+                items = whole(max_requests=per_street)
+            except ApiError as exc:
+                self.stats["failure:ztoe_emergency"] += 1
+                print(f"warning: emergency outages unavailable: {exc}")
+                return {link: None for link in links}
+            if items is not None:
+                self.stats["outcome:emergency_oblast_check"] += 1
+                by_street: dict[tuple[str, str, str], list[dict]] = {}
+                for item in items:
+                    by_street.setdefault((_ref_id(item.get("otg")), _ref_id(item.get("city")),
+                                          _ref_id(item.get("street"))), []).append(item)
+                result = {}
+                for link in links:
+                    otg, city, streets = link.split("|")
+                    result[link] = emergencies([i for street in streets.split(",")
+                                                for i in by_street.get((otg, city, street), [])])
+                return result
+            self._oblast_retry_at = now + timedelta(hours=1)  # too many pages today: per street for an hour
+        result: dict[str, list | None] = {}
+        for link in links:
+            try:
+                result[link] = emergencies(self.emergency.accidents(*link.split("|")))
+            except ApiError as exc:
+                self.stats["failure:ztoe_emergency"] += 1
+                print(f"warning: emergency outages unavailable: {exc}")  # no address in logs
+                result[link] = None
+        return result
 
     def _link_emergency(self, sub: Subscription, now: datetime) -> bool:
         """Find the address in the emergency service once (re-tried daily if it did not match)."""

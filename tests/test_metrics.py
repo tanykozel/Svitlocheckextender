@@ -258,3 +258,72 @@ class MergeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ZtoeRequestLogTests(unittest.TestCase):
+    """Owner, 28.11: the dashboard shows requests to ZTOE by type, failures, and the last successful connection."""
+
+    def test_counts_by_type_and_last_success(self):
+        from svitlo_notifier.api import RequestLog
+        log = RequestLog()
+        at = datetime(2026, 11, 28, 17, 0, tzinfo=KYIV)
+        log.note("api-schedule.php", ok=True, now=at)
+        log.note("api-schedule.php", ok=False)
+        log.note("api-address.php", ok=False)
+        log.note("pw_accidents", ok=True, now=at)
+        counts, last_ok = log.take()
+        self.assertEqual(counts, {"schedule": [1, 1], "address": [0, 1], "emergency": [1, 0]})
+        self.assertEqual(last_ok, {"schedule": "2026-11-28T17:00:00+02:00", "emergency": "2026-11-28T17:00:00+02:00"})
+        self.assertEqual(log.take()[0], {}, "counts are per window")
+        self.assertEqual(log.take()[1]["schedule"], "2026-11-28T17:00:00+02:00", "the last success is kept")
+
+    def test_a_failed_request_is_counted_without_its_address(self):
+        from unittest import mock
+        from svitlo_notifier import api
+        client = api.GpvClient()
+        with mock.patch.object(api.urllib.request, "urlopen", side_effect=OSError("timed out")):
+            with self.assertRaises(api.ApiError):
+                client.addresses("179877")
+        state = BotState()
+        record = metrics_record(Bot(FakeDirectory(), lambda *_a: None, state), {}, 0, 0)
+        self.assertEqual(record["ztoe_requests"].get("address"), [0, 1])
+        self.assertNotIn("179877", json.dumps(record), "no street ids on the public dashboard")
+
+
+class BackOffTests(unittest.TestCase):
+    """Owner, 28.11 (A): after 2 failures in a row a ZTOE service is paused for 15 minutes, then tried again."""
+
+    def setUp(self):
+        from svitlo_notifier.api import RequestLog
+        self.t = 1_000_000.0
+        self.log = RequestLog(clock=lambda: self.t)
+
+    def test_pause_after_two_failures_then_one_retry(self):
+        from svitlo_notifier.api import ApiPaused
+        self.log.note("api-schedule.php", ok=False)
+        self.log.check("api-schedule.php")  # one failure: still allowed
+        self.log.note("api-address.php", ok=False)  # the same site
+        with self.assertRaises(ApiPaused):
+            self.log.check("api-rem.php")
+        self.log.check("pw_accidents")  # the emergency service is separate
+        self.assertIn("site", self.log.paused())
+        self.t += 15 * 60
+        self.log.check("api-schedule.php")  # after 15 minutes: one try
+        self.log.note("api-schedule.php", ok=False)
+        with self.assertRaises(ApiPaused):
+            self.log.check("api-schedule.php")  # failed again: paused again at once
+        self.t += 15 * 60
+        self.log.note("api-schedule.php", ok=True)
+        self.log.check("api-schedule.php")
+        self.assertEqual(self.log.paused(), {})
+
+    def test_a_paused_site_makes_no_request(self):
+        from unittest import mock
+        from svitlo_notifier import api
+        log = api.RequestLog(clock=lambda: self.t)
+        log.note("api-schedule.php", ok=False)
+        log.note("api-schedule.php", ok=False)
+        with mock.patch.object(api, "REQUESTS", log), mock.patch.object(api.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(api.ApiPaused):
+                api.GpvClient().schedule(1, 2)
+            urlopen.assert_not_called()

@@ -64,6 +64,14 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .table-wrap { overflow-x: auto; }
 .empty { color: var(--muted); font-size: 13px; padding: 24px 0; text-align: center; }
 a { color: var(--series-1); }
+.tabs { display: flex; gap: 4px; margin: 20px 0 0; border-bottom: 1px solid var(--border); overflow-x: auto;
+  scrollbar-width: none; }
+.tabs button { flex: none; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit;
+  color: var(--text-secondary); padding: 8px 12px; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { color: var(--text-primary); }
+.tabs button[aria-selected="true"] { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--series-1); }
+.tabs button:focus-visible { outline: 2px solid var(--series-1); outline-offset: -2px; }
+section[role="tabpanel"] > h2:first-child { margin-top: 20px; }
 .theme { font: inherit; font-size: 13px; background: var(--surface-1); color: var(--text-secondary);
   border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
 </style>
@@ -87,7 +95,15 @@ a { color: var(--series-1); }
     <span class="note" id="updated"></span>
   </div>
 
-  <section>
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+    <button type="button" role="tab" id="tab-subscribers" aria-controls="panel-subscribers" aria-selected="true">1. Subscribers</button>
+    <button type="button" role="tab" id="tab-sla" aria-controls="panel-sla" aria-selected="false" tabindex="-1">2. Service levels</button>
+    <button type="button" role="tab" id="tab-system" aria-controls="panel-system" aria-selected="false" tabindex="-1">3. How the system works</button>
+    <button type="button" role="tab" id="tab-ztoe" aria-controls="panel-ztoe" aria-selected="false" tabindex="-1">4. Context: ZTOE</button>
+    <button type="button" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">5. Releases &amp; deploys</button>
+  </nav>
+
+  <section id="panel-subscribers" role="tabpanel" aria-labelledby="tab-subscribers">
     <h2>1. Subscribers</h2>
     <p class="note">Numbers only. Chat ids, names and addresses never leave the encrypted bot state.</p>
     <div class="tiles" id="sub-tiles"></div>
@@ -99,7 +115,7 @@ a { color: var(--series-1); }
     </div>
   </section>
 
-  <section>
+  <section id="panel-sla" role="tabpanel" aria-labelledby="tab-sla" hidden>
     <h2>2. Service levels (SLA)</h2>
     <p class="note" id="sla-note">Promise to users: 95% of their messages are answered within 5 min. Between runs nobody answers, so waiting comes from the gaps between runs.</p>
     <div class="tiles" id="sla-tiles"></div>
@@ -111,10 +127,15 @@ a { color: var(--series-1); }
     </div>
   </section>
 
-  <section>
+  <section id="panel-system" role="tabpanel" aria-labelledby="tab-system" hidden>
     <h2>3. How the system works</h2>
-    <p class="note">One run = one tick of the «Outage alerts» workflow (planned every 10 min). A red run or a failure type below links to what to fix.</p>
+    <p class="note">One run = one 10-minute window of the always-on bot on the server. A red run or a failure type below links to what to fix.</p>
     <div class="tiles" id="health-tiles"></div>
+    <h3 style="margin:20px 0 0;font-size:15px">Server and ZTOE connection</h3>
+    <p class="note">Is the server reporting, and when did the bot last get data from ZTOE's schedule site and its emergency service. A silent server means it is off, its invoice is unpaid, or its GitHub token expired.</p>
+    <div class="tiles" id="conn-tiles"></div>
+    <div class="card" style="margin-top:12px"><h3>Requests to ZTOE by type</h3><p class="note" id="ztoe-note">In the selected range · R-numbers as in docs/ztoe-data-api.md</p>
+      <div class="chart"><canvas id="c-ztoe"></canvas></div><details><summary>Table</summary><div class="table-wrap" id="t-ztoe"></div></details></div>
     <h3 style="margin:20px 0 0;font-size:15px">Alerts on time</h3>
     <p class="note" id="alert-note">Spec §6: at least 95% of schedule changes are alerted 15+ min ahead. A late alert (sent with an apology) or a missed one counts as not on time.</p>
     <div class="tiles" id="alert-tiles"></div>
@@ -132,14 +153,14 @@ a { color: var(--series-1); }
       <div class="table-wrap" id="t-runs"></div></div>
   </section>
 
-  <section>
+  <section id="panel-ztoe" role="tabpanel" aria-labelledby="tab-ztoe" hidden>
     <h2>4. Context: ZTOE</h2>
     <h3>Emergency outages (аварійні відключення)</h3>
-    <p class="note">From ZTOE's «Чому немає світла?» data, checked every 10 min for subscribers' streets. Alerts go out for a new emergency at a subscriber's house and when its interval changes; nothing when it ends.</p>
+    <p class="note">From ZTOE's «Чому немає світла?» data, checked every 15 min (the whole oblast at once, or per subscribers' street when cheaper). Alerts go out for a new emergency at a subscriber's house and when its interval changes; nothing when it ends.</p>
     <div class="tiles" id="em-tiles"></div>
     <details><summary>Table: emergency alerts per day</summary><div class="table-wrap" id="t-em"></div></details>
     <h3>How often the schedule changes</h3>
-    <p class="note">Люся looks at her subscribers' queues every 10 min (before v0.4.1: all 12 queues every ~30 min). «Published» = a day's schedule appeared; «changed» = an already published day was edited.</p>
+    <p class="note">Люся looks at her subscribers' queues every 15 min (10 min until 28.11; before v0.4.1: all 12 queues every ~30 min). «Published» = a day's schedule appeared; «changed» = an already published day was edited.</p>
     <div class="controls"><div class="seg" id="period">
       <button type="button" data-p="day" aria-pressed="true">Per day</button>
       <button type="button" data-p="week" aria-pressed="false">Per week</button>
@@ -157,7 +178,7 @@ a { color: var(--series-1); }
     </div>
   </section>
 
-  <section>
+  <section id="panel-releases" role="tabpanel" aria-labelledby="tab-releases" hidden>
     <h2>5. Releases &amp; deploys</h2>
     <p class="note">A deploy = the first run of a new code version on <code>main</code> (after a merge). Did it start well, and did it break anything?</p>
     <div class="tiles" id="deploy-tiles"></div>
@@ -187,7 +208,7 @@ const FAILURES = {
   telegram_read: ["serious", "Could not read messages from Telegram", "Usually a short Telegram hiccup. If it repeats every run, the token was revoked: put the new token in the TELEGRAM_BOT_TOKEN secret."],
   telegram_send: ["warning", "A message to a subscriber failed", "Retried automatically on the next run. Only act if it repeats for hours (Telegram outage)."],
   ztoe: ["serious", "ZTOE site did not answer", "Alerts resume by themselves when ztoe.com.ua is back. If it lasts many hours, the ZTOE API may have changed: check the «Find my queue» workflow."],
-  ztoe_emergency: ["warning", "Emergency-outage check failed", "ZTOE's emergency data did not answer. Schedule alerts are not affected; the next check (10 min) catches up."],
+  ztoe_emergency: ["warning", "Emergency-outage check failed", "ZTOE's emergency data did not answer. Schedule alerts are not affected; the next check (15 min) catches up."],
   ztoe_watch: ["warning", "Schedule-change check failed", "Affects only section 3 of this dashboard; alerts are not affected."],
   bad_update: ["warning", "Unexpected Telegram message", "A message the bot could not read. Check the run log if it repeats."],
   chat_gone: ["good", "Someone blocked the bot", "Not an error: the person was unsubscribed automatically. Nothing to fix."],
@@ -337,6 +358,62 @@ function renderSubscribers() {
   chart("c-queue", "bar", q.map(([k]) => k), [{ label: "Subscribers", data: q.map(([, v]) => v), backgroundColor: css("--series-1") }]);
   const leads = Object.entries(last?.by_lead || {}).map(([m, n]) => `${n} warned ${m} min before`).join(", ");
   document.getElementById("t-queue").innerHTML = table(["Queue", "Subscribers"], q) + (leads ? `<p>Warning time: ${esc(leads)}</p>` : "");
+}
+
+const ZTOE_KINDS = {
+  schedule: "Schedule (R1)", address: "Address re-check and quiz houses (R2, R6)", lists: "District, town, street lists (R3–R5)",
+  emergency: "Emergency outages (R7)", emergency_lists: "Emergency address link (R8)", other: "Other",
+};
+
+// The latest time a request of this kind succeeded, from the newest record that knows it.
+function lastOk(kind) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const at = history[i].ztoe_last_ok?.[kind];
+    if (at) return new Date(at);
+  }
+  return null;
+}
+
+function connTile(label, kind, service, collecting) {
+  if (collecting) return tile(label, "–", "collected from the next bot version");
+  const until = history[history.length - 1]?.ztoe_paused?.[service];
+  const paused = until && new Date(until) > Date.now() ? ` · paused until ${fmt(new Date(until), { hour: "2-digit", minute: "2-digit" })} after failures` : "";
+  const at = lastOk(kind);
+  if (!at) return tile(label, "No connection", "no successful request recorded yet" + paused, "critical");
+  const min = (Date.now() - at) / 60000;
+  const [value, status] = min <= 35 ? ["Connected", "good"] : min <= 180 ? ["Interrupted", "warning"] : ["No connection", "critical"];
+  return tile(label, value, `last success ${fmtShort(at)} (${ago(at)})` + paused, status);
+}
+
+function renderConnection() {
+  const last = history[history.length - 1];
+  const sinceLast = last ? (Date.now() - last.date) / 60000 : Infinity;
+  const [server, serverStatus] = !last ? ["No data", "critical"] : sinceLast <= 20 ? ["Reporting", "good"]
+    : sinceLast <= 60 ? ["Late", "warning"] : ["Silent", "critical"];
+  const ranged = inRange(history);
+  const collecting = !history.some(r => r.ztoe_requests);
+  const byKind = {};
+  ranged.forEach(r => Object.entries(r.ztoe_requests || {}).forEach(([k, [ok, failed]]) => {
+    byKind[k] = byKind[k] || [0, 0]; byKind[k][0] += ok; byKind[k][1] += failed;
+  }));
+  const total = Object.values(byKind).reduce((a, [ok, f]) => a + ok + f, 0);
+  const failed = Object.values(byKind).reduce((a, [, f]) => a + f, 0);
+  const hours = Math.max(1, Math.min(rangeHours, ranged.length ? (Date.now() - ranged[0].date) / 3600e3 : rangeHours));
+  document.getElementById("conn-tiles").innerHTML = [
+    tile("Server", server, last ? `last report ${fmtShort(last.date)} (${ago(last.date)})` : "no report yet", serverStatus),
+    connTile("ZTOE schedule site", "schedule", "site", collecting),
+    connTile("ZTOE emergency service", "emergency", "emergency", collecting),
+    tile("Requests to ZTOE", collecting ? "–" : total, collecting ? "collected from the next bot version"
+      : `~${Math.round(total / hours)} per hour · ${failed} failed · selected range`, collecting ? null : failed ? "warning" : "good"),
+  ].join("");
+  const rows = Object.keys(ZTOE_KINDS).filter(k => byKind[k]).map(k => [ZTOE_KINDS[k], ...byKind[k]]);
+  chart("c-ztoe", "bar", rows.map(r => r[0]), [
+    { label: "OK", data: rows.map(r => r[1]), backgroundColor: css("--series-1") },
+    { label: "Failed", data: rows.map(r => r[2]), backgroundColor: css("--critical") },
+  ], { horizontal: true, stacked: true, empty: collecting ? "Collected from the next bot version" : "No requests in this range" });
+  const days = Math.max(1, hours / 24);
+  document.getElementById("t-ztoe").innerHTML = table(["Type", "OK", "Failed", "Per day (average)"],
+    rows.map(([name, ok, f]) => [esc(name), ok, f, Math.round((ok + f) / days)]));
 }
 
 function renderHealth() {
@@ -646,7 +723,7 @@ function renderEmergency() {  // section 4: emergency outages at subscribers' ad
     : "<p>No emergency alerts yet.</p>";
 }
 
-function renderAll() { renderSubscribers(); renderService(); renderHealth(); renderAlerts(); renderDeploys(); renderSchedule(); renderEmergency(); }
+function renderAll() { renderSubscribers(); renderService(); renderHealth(); renderConnection(); renderAlerts(); renderDeploys(); renderSchedule(); renderEmergency(); }
 
 function wireSeg(id, attr, apply) {
   document.getElementById(id).addEventListener("click", e => {
@@ -657,6 +734,41 @@ function wireSeg(id, attr, apply) {
   });
   try { const saved = localStorage.getItem("dash-" + id); if (saved) document.querySelector(`#${id} button[data-${attr}="${saved}"]`)?.click(); } catch (e) {}
 }
+
+// Tabs (owner, 28.11): one section at a time; the open tab is in the address (#ztoe) and remembered.
+const TABS = [...document.querySelectorAll('[role="tab"]')];
+// Tab names in the address (#ztoe) are not element ids (panel-ztoe), so the browser does not jump down to them.
+const tabName = t => t.getAttribute("aria-controls").replace("panel-", "");
+function openTab(id, focus) {
+  const tab = TABS.find(t => tabName(t) === id) || TABS[0];
+  TABS.forEach(t => {
+    const on = t === tab;
+    t.setAttribute("aria-selected", String(on));
+    t.tabIndex = on ? 0 : -1;
+    document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+  });
+  if (focus) tab.focus({ preventScroll: true });
+  const bar = tab.parentElement;  // on a phone the tab bar scrolls sideways: keep the open tab in the middle
+  bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+  const panel = document.getElementById(tab.getAttribute("aria-controls"));
+  Object.values(charts).forEach(c => { if (panel.contains(c.canvas)) c.resize(); });  // drawn while hidden
+  try { localStorage.setItem("dash-tab", tabName(tab)); } catch (e) {}
+  if (location.hash.slice(1) !== tabName(tab)) history_replace(tabName(tab));
+}
+function history_replace(id) { try { window.history.replaceState(null, "", "#" + id); } catch (e) {} }
+TABS.forEach((t, i) => {
+  t.addEventListener("click", () => openTab(tabName(t)));
+  t.addEventListener("keydown", e => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (step) { e.preventDefault(); openTab(tabName(TABS[(i + step + TABS.length) % TABS.length]), true); }
+    if (e.key === "Home" || e.key === "End") { e.preventDefault(); openTab(tabName(TABS[e.key === "Home" ? 0 : TABS.length - 1]), true); }
+  });
+});
+window.addEventListener("hashchange", () => openTab(location.hash.slice(1)));
+(function () {
+  let saved = ""; try { saved = localStorage.getItem("dash-tab") || ""; } catch (e) {}
+  openTab(location.hash.slice(1) || saved || "subscribers");
+})();
 
 const themes = ["auto", "light", "dark"];
 function setTheme(t) {

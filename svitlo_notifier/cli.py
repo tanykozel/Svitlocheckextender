@@ -14,7 +14,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .api import ApiError, GpvClient
+from .api import REQUESTS, ApiError, GpvClient
 from .emergency import PowerOnClient
 from .cache import ScheduleCache, start_refresher
 from .metrics import merge_from_files
@@ -406,6 +406,9 @@ def metrics_record(bot: Bot, me: dict, processed: int, seconds: float) -> dict:
         "requests": groups["request"],
         "outcomes": groups["outcome"],
         "failures": groups["failure"],
+        # Requests to ZTOE in this window by type, [ok, failed], and when each type last succeeded (owner, 28.11)
+        **dict(zip(("ztoe_requests", "ztoe_last_ok"), REQUESTS.take())),
+        "ztoe_paused": REQUESTS.paused(),  # service -> paused until (back-off after failures, owner 28.11)
         # Discovery (D8): topics of the texts the bot did not understand, counts only. The texts stay on the server.
         "freetext": groups.get("freetext", {}),
         "schedule_events": bot.schedule_events,
