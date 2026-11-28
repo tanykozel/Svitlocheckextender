@@ -469,10 +469,10 @@ def build_parser() -> argparse.ArgumentParser:
     bot.add_argument("--metrics-dir", default=os.environ.get("SVITLO_METRICS_DIR", ""),
                      help="with --forever: write one dashboard record per window into this folder")
     bot.add_argument("--metrics-every", type=float, default=10, help="with --forever: window length in minutes")
-    bot.add_argument("--ztoe-every", type=float, default=float(os.environ.get("SVITLO_ZTOE_EVERY_MINUTES") or 10),
+    bot.add_argument("--ztoe-every", type=float, default=float(os.environ.get("SVITLO_ZTOE_EVERY_MINUTES") or 15),
                      help="with --forever: read the ZTOE schedules every N minutes in the background (default 10)")
     bot.add_argument("--emergency-every", type=float,
-                     default=float(os.environ.get("SVITLO_EMERGENCY_EVERY_MINUTES") or 10),
+                     default=float(os.environ.get("SVITLO_EMERGENCY_EVERY_MINUTES") or 15),
                      help="with --forever: check emergency outages for subscribers' streets every N minutes (10)")
     bot.set_defaults(func=cmd_bot)
 
