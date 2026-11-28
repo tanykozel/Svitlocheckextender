@@ -5,7 +5,7 @@ https://api-ztoe-poweron.inneti.net/api (found 20.10 behind ztoe.com.ua/unhookin
 subscriber's address is linked to it by name: district office (РЕМ) -> town -> street. A name that does not match
 exactly is never guessed: that address simply gets no emergency alerts.
 
-Load on ZTOE: one request per subscribed street per check (owner, 20.10: every 10 minutes), never per person.
+Load on ZTOE: one request per subscribed street per check (owner, 28.11: every 15 minutes; was 10), never per person.
 """
 
 from __future__ import annotations

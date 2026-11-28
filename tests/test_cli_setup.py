@@ -286,3 +286,14 @@ class GoneChatTests(unittest.TestCase):
         for text in ("Bad Request: chat not found", "Forbidden: bot can't initiate conversation with a user"):
             self.assertFalse(cli._telegram_gone(TelegramError(text)), text)
 
+
+
+class IntervalDefaultsTests(unittest.TestCase):
+    """Owner, 28.11: ZTOE is read every 15 minutes (was 10), schedule and emergency outages alike."""
+
+    def test_defaults_are_15_minutes(self):
+        from unittest import mock
+        from svitlo_notifier.cli import build_parser
+        with mock.patch.dict("os.environ", {}, clear=True):
+            args = build_parser().parse_args(["bot"])
+        self.assertEqual((args.ztoe_every, args.emergency_every), (15, 15))

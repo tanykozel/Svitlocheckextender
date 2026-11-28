@@ -27,7 +27,7 @@ from .schedule import KYIV, Event, EventKind, Status, merge, status_at, transiti
 
 MAX_BUTTONS = 30
 MENU_VERSION = 6  # bump on every MENU change so Telegram's menu is refreshed
-CHECK_EVERY_MIN = 10  # how often the scheduled job runs (.github/workflows/notify.yml)
+CHECK_EVERY_MIN = 15  # how often ZTOE is read (owner, 28.11: 15 min, as little load on ZTOE as possible)
 LEAD_CHOICES = (15, 30, 60)
 MENU = [
     ("start", "Обрати адресу"),
@@ -500,7 +500,7 @@ class Bot:
         self._unbutton = unbutton
         self._show_choice = show_choice
         self.emergency = emergency  # ZTOE's emergency-outage service; None = emergency alerts off
-        self.emergency_every = timedelta(minutes=10)
+        self.emergency_every = timedelta(minutes=15)  # owner, 28.11 (was 10)
         self._echo: dict[str, str] = {}  # chat -> «✅ official name» to put on top of the next message
         self._delete = delete
         self.state = state

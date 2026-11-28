@@ -95,6 +95,8 @@ class AlertTests(unittest.TestCase):
         self.now = datetime(2026, 10, 20, 13, 0, tzinfo=KYIV)
         self.state.subs["7"] = Subscription(3, 1, "с. Улянівка, вул. Молодіжна", street_id="1", house="12",
                                             rem="Романівський")
+        # These tests follow ZTOE's data on a 10-minute timeline; the default interval is checked separately.
+        self.bot.emergency_every = timedelta(minutes=10)
 
     def check(self, minutes=0):
         return self.bot.check_emergencies(self.now + timedelta(minutes=minutes))
@@ -250,6 +252,16 @@ class AlertTests(unittest.TestCase):
         self.check(5)
         self.assertEqual(self.power.calls, ["17323"], "two people, one street, one request; 5 min later: none")
         self.check(10)
+        self.assertEqual(len(self.power.calls), 2)
+
+    def test_default_is_every_15_minutes(self):
+        # Owner, 28.11: 15 minutes instead of 10, to keep the load on ZTOE as low as possible.
+        self.bot.emergency_every = Bot(FakeDirectory(), lambda *_a: None, BotState()).emergency_every
+        self.assertEqual(self.bot.emergency_every, timedelta(minutes=15))
+        self.check()
+        self.check(14)
+        self.assertEqual(len(self.power.calls), 1, "not again within 15 minutes")
+        self.check(15)
         self.assertEqual(len(self.power.calls), 2)
 
     def test_unmatched_address_is_skipped_and_retried_daily(self):
