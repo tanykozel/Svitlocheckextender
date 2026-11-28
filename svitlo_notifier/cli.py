@@ -246,11 +246,12 @@ def cmd_bot(args: argparse.Namespace) -> int:
     def alerts() -> None:
         nonlocal moved, sent
         now = datetime.now(KYIV)
+        # First, so a ZTOE or alert error later in the round can never stop the chats from cleaning (owner, 28.11)
+        bot.clean_chats()  # messages older than ~2 days disappear from the chats
         moved += bot.refresh_queues(now)
         sent += bot.send_alerts(now, is_gone=_telegram_gone)
         sent += bot.check_emergencies(now)
         bot.watch_all_queues(now)
-        bot.clean_chats()  # messages older than ~2 days disappear from the chats
         _write_json(path, state.to_dict())
 
     if args.forever:

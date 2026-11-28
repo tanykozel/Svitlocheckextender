@@ -71,6 +71,7 @@ As a friend of the owner, I want to pick my address in the bot so that I get ale
   🤔 Перевір написання і спробуй ще раз.», and the step keeps waiting.
 - *Given* the whole street is one queue, *then* the house question is skipped.
 - *Then* «✅ Готово! <address>: черга X.Y. Тепер я попереджатиму тебе за 30 хв…».
+- Street names are matched without apostrophes: «Лукяненка» finds «вул. Левка Лук'яненка» (owner, 28.11).
 - *Given* /stop or blocking the bot, *then* alerts stop. *Given* a lookup error, *then* «Ой, щось пішло не так… Спробуй /start трохи пізніше.»
 
 **US-8 One address per person, and changing it** (Must)
@@ -106,7 +107,8 @@ As a friend of the owner, I want to pick my address in the bot so that I get ale
 - *Given* /start arrives together with random text, *then* each gets its own reply.
 
 **US-14 Honest status** (Must)
-- /status (Menu → «Стан за графіком») says «Зараз за графіком: …» and «(Аварійні відключення я не бачу - лише графік.)».
+- /status (Menu → «Стан за графіком») says «Зараз за графіком: …» and «(Це графік. Про аварійні відключення на твоїй адресі я повідомляю окремо.)» (since v0.6.0).
+- *Given* ZTOE does not answer a /schedule or /status, *then* «Не вдалося отримати графік від Житомиробленерго 😕 Спробуй трохи пізніше.» with the official schedule link, not the address-search error (owner, 28.11).
 
 **US-15 Owner tools** (Should)
 - Hidden `/test`: one example of each alert for my address, marked «🧪 ТЕСТ», never marking real alerts as sent.
@@ -199,7 +201,7 @@ Not held: name, @username, phone, location, message texts.
 | D1 | Final username @Svitlo_Lyusia_zt_bot | **Done 13.10** | New bot created; token switched; both subscriptions kept (hotfix v0.3.4 stops "chat not found" from unsubscribing people who haven't pressed Start yet). The old @svitlo_dim_tk_bot becomes the test bot. |
 | D2 | Persona «Світло Люся» with a functional display name | Decided | Section 4a. |
 | D3 | /start never asks to change the address | Decided | Change only via the menu (US-8). |
-| D7 | Chats clean themselves: messages older than ~2 days are deleted (both Люся's and the user's) | **Decided 16.10 (owner)** | Telegram lets a bot delete private-chat messages only within 48 h, so "3 days" is not possible; 46 h leaves a safe margin. Message ids (not texts) are kept in the encrypted state for that; /stop forgets them. Said in /help and /privacy. Counted on the dashboard as `messages_cleaned`. |
+| D7 | Chats clean themselves: messages older than ~2 days are deleted (both Люся's and the user's) | **Decided 16.10 (owner)** | Telegram lets a bot delete private-chat messages only within 48 h, so "3 days" is not possible; 46 h leaves a safe margin. Message ids (not texts) are kept in the encrypted state for that; /stop first deletes the chat's messages Telegram still allows (under 48 h), then forgets the ids (owner, 28.11: before, everything sent before /stop stayed in the chat for good). Cleaning runs first in each minute's round, so a ZTOE or alert error cannot stop it. Messages older than 48 h (e.g. from before 16.10) can only be removed by the person (⋮ → Clear history). Said in /help and /privacy. Counted on the dashboard as `messages_cleaned`. |
 | D8 | Discovery of free-text questions: what people type that the bot does not understand | **Decided 16.10 (owner)** | Before any AI assistant is considered, measure the need. Kept: the masked text (digits → #, links/e-mails/@names → …) and the day, **no chat id**, at most 300 texts for 30 days, inside the encrypted state. Public dashboard: topic counts only (`freetext:*`). Owner reads the texts on the server: `bash /opt/svitlo/deploy/discovery.sh`. Mentioned in /help. Review after 2–4 weeks: share of free text vs commands, top topics |
 | D9 | How the future AI entry door is switched on for a pilot | **Decided 16.10 (owner); build in the AI phase** | Feature flag, off by default. A secret pilot code lives only in the server's root-only `bot.env` (`SVITLO_AI_CODE`), never in GitHub or chats. A person joins with `/pilot <code>` and leaves with `/pilot off`; /stop also removes them. Members are kept in the encrypted state. A wrong code gets the normal "unknown command" reply. Changing the code ends the pilot for everyone who joined with the old one. Rollout: owner → testers → everyone |
 | D10 | Addresses without an outage queue (ZTOE «0.0») can be followed | **Decided 19.10 (owner)** | 0.0 is valid ZTOE data: ZTOE's own address search shows «В цей час не вимикається, за винятком випадків аварійних відключень» (e.g. all of вул. Левка Лук'яненка, м. Звягель; not a renaming issue). Rule: 0.0 is never assigned unless the address was matched - the street must be an exact name or confirmed by a tap, and the house must be listed by ZTOE (or its official spelling tapped); a whole street at 0.0 still asks for the house; an unknown house gets «Не знайшла будинок». A matched 0.0 house is followed without alerts; /schedule and /status say so; the 2-hourly re-check tells the person when ZTOE assigns a queue («…призначило чергу 3.1») and alerts start |

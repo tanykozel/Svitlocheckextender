@@ -134,6 +134,23 @@ class BotTests(unittest.TestCase):
         self.assertIn("щось пішло не так", self.last()[1])
         self.assertIsNotNone(self.state.offset)
 
+    def test_ztoe_down_on_schedule_or_status_says_so_with_the_official_link(self):
+        # Owner, 28.11: «щось пішло не так під час пошуку… /start» confused subscribers: not a search.
+        self.state.subs["42"] = Subscription(3, 1, "с. Сусли, вул. Центральна")
+        def down(*_a):
+            raise ApiError("timeout")
+        self.dir.schedule = down
+        for command in ("/schedule", "/status"):
+            self.bot.process_updates(self.updates(command))
+            self.assertIn("Не вдалося отримати графік від Житомиробленерго", self.last()[1])
+            self.assertIn("ztoe.com.ua", self.last()[1])
+            self.assertNotIn("/start", self.last()[1])
+
+    def test_street_found_without_the_apostrophe(self):
+        streets = [{"id": "1", "name": "вул. Левка Лук'яненка"}, {"id": "2", "name": "вул. Лесі Українки"}]
+        for typed in ("Левка Лукяненка", "Лукяненка", "Лук’яненка", "Лук'яненка"):
+            self.assertEqual([o["id"] for o in match(streets, typed)], ["1"], typed)
+
     def test_alerts_fetch_each_queue_once_and_drop_blocked_chats(self):
         self.state.subs = {"1": Subscription(3, 1, "A"), "2": Subscription(3, 1, "B"),
                            "3": Subscription(3, 1, "C")}
