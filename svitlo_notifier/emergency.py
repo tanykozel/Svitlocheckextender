@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from .api import ApiError, USER_AGENT
+from .api import REQUESTS, USER_AGENT, ApiError
 from .schedule import KYIV
 
 BASE_URL = "https://api-ztoe-poweron.inneti.net/api/"
@@ -37,9 +37,12 @@ class PowerOnClient:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/ld+json"})
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
+                data = json.loads(response.read().decode("utf-8"))
         except (OSError, ValueError) as exc:
+            REQUESTS.note(path, ok=False)
             raise ApiError(f"GET {path} failed: {exc}") from exc
+        REQUESTS.note(path, ok=True)
+        return data
 
     @staticmethod
     def _members(data: Any) -> list[dict]:

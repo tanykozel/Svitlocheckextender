@@ -113,8 +113,13 @@ a { color: var(--series-1); }
 
   <section>
     <h2>3. How the system works</h2>
-    <p class="note">One run = one tick of the «Outage alerts» workflow (planned every 10 min). A red run or a failure type below links to what to fix.</p>
+    <p class="note">One run = one 10-minute window of the always-on bot on the server. A red run or a failure type below links to what to fix.</p>
     <div class="tiles" id="health-tiles"></div>
+    <h3 style="margin:20px 0 0;font-size:15px">Server and ZTOE connection</h3>
+    <p class="note">Is the server reporting, and when did the bot last get data from ZTOE's schedule site and its emergency service. A silent server means it is off, its invoice is unpaid, or its GitHub token expired.</p>
+    <div class="tiles" id="conn-tiles"></div>
+    <div class="card" style="margin-top:12px"><h3>Requests to ZTOE by type</h3><p class="note" id="ztoe-note">In the selected range · R-numbers as in docs/ztoe-data-api.md</p>
+      <div class="chart"><canvas id="c-ztoe"></canvas></div><details><summary>Table</summary><div class="table-wrap" id="t-ztoe"></div></details></div>
     <h3 style="margin:20px 0 0;font-size:15px">Alerts on time</h3>
     <p class="note" id="alert-note">Spec §6: at least 95% of schedule changes are alerted 15+ min ahead. A late alert (sent with an apology) or a missed one counts as not on time.</p>
     <div class="tiles" id="alert-tiles"></div>
@@ -187,7 +192,7 @@ const FAILURES = {
   telegram_read: ["serious", "Could not read messages from Telegram", "Usually a short Telegram hiccup. If it repeats every run, the token was revoked: put the new token in the TELEGRAM_BOT_TOKEN secret."],
   telegram_send: ["warning", "A message to a subscriber failed", "Retried automatically on the next run. Only act if it repeats for hours (Telegram outage)."],
   ztoe: ["serious", "ZTOE site did not answer", "Alerts resume by themselves when ztoe.com.ua is back. If it lasts many hours, the ZTOE API may have changed: check the «Find my queue» workflow."],
-  ztoe_emergency: ["warning", "Emergency-outage check failed", "ZTOE's emergency data did not answer. Schedule alerts are not affected; the next check (10 min) catches up."],
+  ztoe_emergency: ["warning", "Emergency-outage check failed", "ZTOE's emergency data did not answer. Schedule alerts are not affected; the next check (15 min) catches up."],
   ztoe_watch: ["warning", "Schedule-change check failed", "Affects only section 3 of this dashboard; alerts are not affected."],
   bad_update: ["warning", "Unexpected Telegram message", "A message the bot could not read. Check the run log if it repeats."],
   chat_gone: ["good", "Someone blocked the bot", "Not an error: the person was unsubscribed automatically. Nothing to fix."],
@@ -337,6 +342,60 @@ function renderSubscribers() {
   chart("c-queue", "bar", q.map(([k]) => k), [{ label: "Subscribers", data: q.map(([, v]) => v), backgroundColor: css("--series-1") }]);
   const leads = Object.entries(last?.by_lead || {}).map(([m, n]) => `${n} warned ${m} min before`).join(", ");
   document.getElementById("t-queue").innerHTML = table(["Queue", "Subscribers"], q) + (leads ? `<p>Warning time: ${esc(leads)}</p>` : "");
+}
+
+const ZTOE_KINDS = {
+  schedule: "Schedule (R1)", address: "Address re-check and quiz houses (R2, R6)", lists: "District, town, street lists (R3–R5)",
+  emergency: "Emergency outages (R7)", emergency_lists: "Emergency address link (R8)", other: "Other",
+};
+
+// The latest time a request of this kind succeeded, from the newest record that knows it.
+function lastOk(kind) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const at = history[i].ztoe_last_ok?.[kind];
+    if (at) return new Date(at);
+  }
+  return null;
+}
+
+function connTile(label, kind, collecting) {
+  if (collecting) return tile(label, "–", "collected from the next bot version");
+  const at = lastOk(kind);
+  if (!at) return tile(label, "No connection", "no successful request recorded yet", "critical");
+  const min = (Date.now() - at) / 60000;
+  const [value, status] = min <= 35 ? ["Connected", "good"] : min <= 180 ? ["Interrupted", "warning"] : ["No connection", "critical"];
+  return tile(label, value, `last success ${fmtShort(at)} (${ago(at)})`, status);
+}
+
+function renderConnection() {
+  const last = history[history.length - 1];
+  const sinceLast = last ? (Date.now() - last.date) / 60000 : Infinity;
+  const [server, serverStatus] = !last ? ["No data", "critical"] : sinceLast <= 20 ? ["Reporting", "good"]
+    : sinceLast <= 60 ? ["Late", "warning"] : ["Silent", "critical"];
+  const ranged = inRange(history);
+  const collecting = !history.some(r => r.ztoe_requests);
+  const byKind = {};
+  ranged.forEach(r => Object.entries(r.ztoe_requests || {}).forEach(([k, [ok, failed]]) => {
+    byKind[k] = byKind[k] || [0, 0]; byKind[k][0] += ok; byKind[k][1] += failed;
+  }));
+  const total = Object.values(byKind).reduce((a, [ok, f]) => a + ok + f, 0);
+  const failed = Object.values(byKind).reduce((a, [, f]) => a + f, 0);
+  const hours = Math.max(1, Math.min(rangeHours, ranged.length ? (Date.now() - ranged[0].date) / 3600e3 : rangeHours));
+  document.getElementById("conn-tiles").innerHTML = [
+    tile("Server", server, last ? `last report ${fmtShort(last.date)} (${ago(last.date)})` : "no report yet", serverStatus),
+    connTile("ZTOE schedule site", "schedule", collecting),
+    connTile("ZTOE emergency service", "emergency", collecting),
+    tile("Requests to ZTOE", collecting ? "–" : total, collecting ? "collected from the next bot version"
+      : `~${Math.round(total / hours)} per hour · ${failed} failed · selected range`, collecting ? null : failed ? "warning" : "good"),
+  ].join("");
+  const rows = Object.keys(ZTOE_KINDS).filter(k => byKind[k]).map(k => [ZTOE_KINDS[k], ...byKind[k]]);
+  chart("c-ztoe", "bar", rows.map(r => r[0]), [
+    { label: "OK", data: rows.map(r => r[1]), backgroundColor: css("--series-1") },
+    { label: "Failed", data: rows.map(r => r[2]), backgroundColor: css("--critical") },
+  ], { horizontal: true, stacked: true, empty: collecting ? "Collected from the next bot version" : "No requests in this range" });
+  const days = Math.max(1, hours / 24);
+  document.getElementById("t-ztoe").innerHTML = table(["Type", "OK", "Failed", "Per day (average)"],
+    rows.map(([name, ok, f]) => [esc(name), ok, f, Math.round((ok + f) / days)]));
 }
 
 function renderHealth() {
@@ -646,7 +705,7 @@ function renderEmergency() {  // section 4: emergency outages at subscribers' ad
     : "<p>No emergency alerts yet.</p>";
 }
 
-function renderAll() { renderSubscribers(); renderService(); renderHealth(); renderAlerts(); renderDeploys(); renderSchedule(); renderEmergency(); }
+function renderAll() { renderSubscribers(); renderService(); renderHealth(); renderConnection(); renderAlerts(); renderDeploys(); renderSchedule(); renderEmergency(); }
 
 function wireSeg(id, attr, apply) {
   document.getElementById(id).addEventListener("click", e => {

@@ -8,9 +8,13 @@ https://github.com/dmitthedazed/SvitloYE
 from __future__ import annotations
 
 import json
+import threading
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from typing import Any
+
+from .schedule import KYIV
 
 BASE_URL = "https://www.ztoe.com.ua/gpv/api/"
 USER_AGENT = "svitlo-notifier/0.1 (+https://github.com/tanykozel/svitlocheckextender)"
@@ -18,6 +22,41 @@ USER_AGENT = "svitlo-notifier/0.1 (+https://github.com/tanykozel/svitlocheckexte
 
 class ApiError(RuntimeError):
     pass
+
+
+# Request type by endpoint (owner, 28.11: the dashboard shows requests to ZTOE by type and the last success).
+REQUEST_KINDS = {
+    "api-schedule.php": "schedule", "api-address.php": "address",
+    "api-rem.php": "lists", "api-city.php": "lists", "api-street.php": "lists",
+    "pw_accidents": "emergency", "pw_otgs": "emergency_lists", "pw_cities": "emergency_lists",
+    "pw_streets": "emergency_lists",
+}
+
+
+class RequestLog:
+    """Every request to ZTOE, counted by type: numbers and times only, no addresses or ids. Thread-safe (the
+    schedule is read by a background thread)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.counts: dict[str, list[int]] = {}  # kind -> [ok, failed], since the last take()
+        self.last_ok: dict[str, str] = {}  # kind -> time of the last successful request (ISO, Kyiv)
+
+    def note(self, endpoint: str, ok: bool, now: datetime | None = None) -> None:
+        kind = REQUEST_KINDS.get(endpoint, "other")
+        with self._lock:
+            self.counts.setdefault(kind, [0, 0])[0 if ok else 1] += 1
+            if ok:
+                self.last_ok[kind] = (now or datetime.now(KYIV)).isoformat(timespec="seconds")
+
+    def take(self) -> tuple[dict[str, list[int]], dict[str, str]]:
+        """The counts since the last call (then reset), and the last-success times (kept)."""
+        with self._lock:
+            counts, self.counts = self.counts, {}
+            return counts, dict(self.last_ok)
+
+
+REQUESTS = RequestLog()  # one log for the whole process: both ZTOE services
 
 
 class GpvClient:
@@ -34,11 +73,15 @@ class GpvClient:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 body = response.read().decode("utf-8-sig")
         except OSError as exc:
+            REQUESTS.note(endpoint, ok=False)
             raise ApiError(f"GET {url} failed: {exc}") from exc
         try:
-            return json.loads(body) if body.strip() else []
+            data = json.loads(body) if body.strip() else []
         except json.JSONDecodeError as exc:
+            REQUESTS.note(endpoint, ok=False)
             raise ApiError(f"GET {url} returned non-JSON: {body[:200]!r}") from exc
+        REQUESTS.note(endpoint, ok=True)
+        return data
 
     # Address lookup chain: REM (district office) -> city -> street -> address.
     def rems(self) -> list[dict]:
