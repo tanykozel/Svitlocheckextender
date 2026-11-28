@@ -327,3 +327,32 @@ class BackOffTests(unittest.TestCase):
             with self.assertRaises(api.ApiPaused):
                 api.GpvClient().schedule(1, 2)
             urlopen.assert_not_called()
+
+
+class SkippedIsNotAFailureTests(unittest.TestCase):
+    """Owner, 28.11: requests skipped during a back-off pause were never sent, so they are not failures."""
+
+    def test_paused_schedule_request_is_counted_as_skipped(self):
+        from svitlo_notifier.api import ApiPaused
+        state = BotState()
+        state.subs["7"] = Subscription(1, 2, "A")
+        directory = FakeDirectory()
+        directory.schedule = lambda *_a: (_ for _ in ()).throw(ApiPaused("paused"))
+        bot = Bot(directory, lambda *_a: None, state)
+        bot.process_updates([{"update_id": 1, "message": {"chat": {"id": 7}, "text": "/schedule"}}])
+        self.assertEqual(bot.stats["failure:ztoe"], 0)
+        self.assertEqual(bot.stats["outcome:ztoe_skipped_paused"], 1)
+        directory.schedule = lambda *_a: (_ for _ in ()).throw(ApiError("timed out"))
+        bot.process_updates([{"update_id": 2, "message": {"chat": {"id": 7}, "text": "/schedule"}}])
+        self.assertEqual(bot.stats["failure:ztoe"], 1, "a real failure still counts")
+
+    def test_background_refresh_does_not_count_skipped_queues(self):
+        from svitlo_notifier.api import ApiPaused
+        from svitlo_notifier.cache import ScheduleCache
+
+        class Paused:
+            def schedule(self, *_a):
+                raise ApiPaused("paused")
+        cache = ScheduleCache(Paused())
+        self.assertEqual(cache.refresh([(1, 2), (4, 2)]), 0)
+        self.assertEqual(cache.take_errors(), 0)

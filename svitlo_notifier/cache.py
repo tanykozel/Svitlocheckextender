@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Callable, Iterable
 
+from .api import ApiPaused
+
 
 class ScheduleCache:
     def __init__(self, directory, clock: Callable[[], float] = time.monotonic):
@@ -71,6 +73,8 @@ class ScheduleCache:
                 wait(pause)
             try:
                 raw = self._dir.schedule(*key)
+            except ApiPaused:
+                continue  # not sent (back-off after failures): not a failure, the last copy stays
             except Exception:  # noqa: BLE001 - one queue failing must not stop the others
                 failed += 1
                 continue

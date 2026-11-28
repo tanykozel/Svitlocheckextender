@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Protocol
 
-from .api import ApiError
+from .api import ApiError, ApiPaused
 from .emergency import (PowerOnClient, changed_text, emergencies, emergency_over, link_address, minute, new_text,
                         told_emergencies)
 from .planner import (SCHEDULE_URL, Settings, State, by_day, describe_day, describe_event, passed_events, plan,
@@ -1074,7 +1074,7 @@ class Bot:
             try:
                 items = whole(max_requests=per_street)
             except ApiError as exc:
-                self.stats["failure:ztoe_emergency"] += 1
+                self._ztoe_failed(exc, "ztoe_emergency")
                 print(f"warning: emergency outages unavailable: {exc}")
                 return {link: None for link in links}
             if items is not None:
@@ -1095,7 +1095,7 @@ class Bot:
             try:
                 result[link] = emergencies(self.emergency.accidents(*link.split("|")))
             except ApiError as exc:
-                self.stats["failure:ztoe_emergency"] += 1
+                self._ztoe_failed(exc, "ztoe_emergency")
                 print(f"warning: emergency outages unavailable: {exc}")  # no address in logs
                 result[link] = None
         return result
@@ -1143,6 +1143,11 @@ class Bot:
                 self.stats["failure:telegram_send"] += 1
         self.stats["outcome:broadcast"] += sent
         return sent
+
+    def _ztoe_failed(self, exc: Exception, failure: str) -> None:
+        """Count a ZTOE failure for the dashboard. A request skipped while the service is paused (back-off) was
+        never sent, so it is not a failure: counted apart (owner, 28.11: «Failures» showed 134 for 2 real ones)."""
+        self.stats["outcome:ztoe_skipped_paused" if isinstance(exc, ApiPaused) else f"failure:{failure}"] += 1
 
     def mark_reachable(self, chat_id) -> None:
         sub = self.state.subs.get(str(chat_id))
@@ -1192,7 +1197,10 @@ class Bot:
                     # Stickers, photos, voice, files...: say so instead of staying silent.
                     self.send(update["message"]["chat"]["id"], NOT_UNDERSTOOD, None)
             except (ApiError, KeyError, ValueError) as exc:
-                self.stats["failure:ztoe" if isinstance(exc, ApiError) else "failure:bad_update"] += 1
+                if isinstance(exc, ApiError):
+                    self._ztoe_failed(exc, "ztoe")
+                else:
+                    self.stats["failure:bad_update"] += 1
                 chat_id = _chat_of(update)
                 print(f"warning: update {update.get('update_id')} failed: {exc}")
                 if chat_id is not None:
@@ -1234,7 +1242,7 @@ class Bot:
                 try:
                     streets[sub.street_id] = self.dir.addresses(sub.street_id)
                 except ApiError as exc:
-                    self.stats["failure:ztoe"] += 1
+                    self._ztoe_failed(exc, "ztoe")
                     print(f"warning: addresses for a subscriber's street unavailable: {exc}")  # no street id in logs
                     streets[sub.street_id] = None
             rows = streets[sub.street_id]
@@ -1284,7 +1292,7 @@ class Bot:
                 try:
                     schedules[key] = self.dir.schedule(*key)
                 except ApiError as exc:
-                    self.stats["failure:ztoe"] += 1
+                    self._ztoe_failed(exc, "ztoe")
                     print(f"warning: schedule {key} unavailable: {exc}")
                     schedules[key] = None  # type: ignore[assignment]
             raw = schedules[key]
@@ -1339,8 +1347,8 @@ class Bot:
         for key in WATCH_QUEUES:
             try:
                 raw = self.dir.schedule(*key)
-            except ApiError:
-                self.stats["failure:ztoe_watch"] += 1
+            except ApiError as exc:
+                self._ztoe_failed(exc, "ztoe_watch")
                 continue
             self.track_schedule(key, raw, now)
 
