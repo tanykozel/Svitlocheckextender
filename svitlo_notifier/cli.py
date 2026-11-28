@@ -248,6 +248,7 @@ def cmd_bot(args: argparse.Namespace) -> int:
         now = datetime.now(KYIV)
         # First, so a ZTOE or alert error later in the round can never stop the chats from cleaning (owner, 28.11)
         bot.clean_chats()  # messages older than ~2 days disappear from the chats
+        _send_broadcast(bot, path.parent / BROADCAST_FILE)
         moved += bot.refresh_queues(now)
         sent += bot.send_alerts(now, is_gone=_telegram_gone)
         sent += bot.check_emergencies(now)
@@ -278,6 +279,22 @@ def cmd_bot(args: argparse.Namespace) -> int:
 
 
 ALERT_EVERY = 60  # seconds between alert checks while the bot stays awake
+BROADCAST_FILE = "broadcast.txt"  # owner's announcement, picked up from the state folder (deploy/broadcast.sh)
+
+
+def _send_broadcast(bot: Bot, file: Path) -> int:
+    """Send the owner's announcement once: the file is renamed before sending, so a crash never repeats it."""
+    if not file.exists():
+        return 0
+    taken = file.with_suffix(".sending")
+    file.replace(taken)
+    text = taken.read_text(encoding="utf-8").strip()
+    taken.unlink()
+    if not text:
+        return 0
+    sent = bot.broadcast(text[:4000])  # Telegram's limit is 4096 characters
+    print(f"broadcast sent to {sent} subscriber(s)", flush=True)
+    return sent
 
 
 def active_queues(state: BotState) -> set[tuple[int, int]]:

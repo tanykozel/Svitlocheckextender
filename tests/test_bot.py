@@ -259,6 +259,44 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(house_numbers("5/1"), ["5/1"])
 
 
+
+
+class BroadcastTests(unittest.TestCase):
+    """Owner, 28.11: one announcement to every subscriber, e.g. when the schedule is unavailable."""
+
+    def setUp(self):
+        self.sent = []
+        self.state = BotState()
+        self.state.subs = {"1": Subscription(1, 2, "A"), "2": Subscription(4, 2, "B"), "3": Subscription(1, 1, "C")}
+
+        def send(chat, text, buttons):
+            if chat == 2:
+                raise TelegramError("timeout")
+            self.sent.append((chat, text))
+            return 500 + chat
+
+        self.bot = Bot(FakeDirectory(), send, self.state)
+
+    def test_every_subscriber_gets_it_once_and_it_is_cleaned_later(self):
+        self.assertEqual(self.bot.broadcast("Графік тимчасово недоступний"), 2)
+        self.assertEqual(sorted(c for c, _t in self.sent), [1, 3])
+        self.assertIn("1", self.state.history, "remembered, so it disappears after ~2 days")
+        self.assertIn("2", self.state.subs, "an unreachable chat is skipped, never unsubscribed")
+        self.assertEqual(self.bot.stats["failure:telegram_send"], 1)
+
+    def test_the_file_is_sent_once_and_removed(self):
+        import tempfile
+        from pathlib import Path
+        from svitlo_notifier.cli import _send_broadcast
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "broadcast.txt"
+            file.write_text("  Привіт від Люсі 💡\n", encoding="utf-8")
+            self.assertEqual(_send_broadcast(self.bot, file), 2)
+            self.assertFalse(file.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(_send_broadcast(self.bot, file), 0, "nothing left to send")
+        self.assertEqual(self.sent[0][1], "Привіт від Люсі 💡")
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -506,6 +544,7 @@ class MenuTests(unittest.TestCase):
     def test_help_names_who_to_write_to(self):
         from svitlo_notifier.bot import HELP
         self.assertIn("✉️ Питання чи ідеї? Пиши @tkkateivan", HELP)
+        self.assertIn("Неофіційний бот, не пов'язаний з АТ «Житомиробленерго»", HELP)  # owner, 28.11
 
     def test_test_command_is_hidden_from_menu_and_help_but_still_works(self):
         from svitlo_notifier.bot import HELP, MENU
