@@ -1089,6 +1089,22 @@ class Bot:
 
     # tick -----------------------------------------------------------------------------
 
+    def broadcast(self, text: str) -> int:
+        """Owner's announcement to every subscriber (owner, 28.11: e.g. «графік тимчасово недоступний»).
+
+        Sent like any other message, so it is cleaned from the chats after ~2 days. A chat that cannot be
+        reached is skipped (counted), never unsubscribed: that stays the alerts' decision. Returns how many got it.
+        """
+        sent = 0
+        for chat in sorted(self.state.subs):
+            try:
+                self.send(int(chat), text, None)
+                sent += 1
+            except Exception:  # noqa: BLE001 - one chat failing must not stop the others
+                self.stats["failure:telegram_send"] += 1
+        self.stats["outcome:broadcast"] += sent
+        return sent
+
     def mark_reachable(self, chat_id) -> None:
         sub = self.state.subs.get(str(chat_id))
         if sub is not None and self.state.bot_id is not None:

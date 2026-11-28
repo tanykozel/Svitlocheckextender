@@ -82,6 +82,7 @@ Security set up by `setup.sh`:
 | Last deploys | `journalctl -u svitlo-update -n 20` |
 | Restart | `systemctl restart svitlo-bot` |
 | What people asked in their own words (discovery, owner only) | `bash /opt/svitlo/deploy/discovery.sh` |
+| Send one announcement to every subscriber (owner only; paste the text, Enter, Ctrl+D, then type `yes`) | `bash /opt/svitlo/deploy/broadcast.sh` |
 
 ## Going back to GitHub (rollback)
 
