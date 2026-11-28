@@ -294,3 +294,87 @@ class AlertTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeOblast(FakePowerOn):
+    """Also answers the oblast-wide emergency list (owner's tests 28.11: the service filters by type)."""
+    EMERGENCY_FILTERS = ({"typeOff": 2}, {"typeOff": 1, "switchSubReason": 0})
+
+    def __init__(self):
+        super().__init__()
+        self.oblast_calls = []
+        self.too_big = False
+
+    def oblast_accidents(self, max_requests):
+        self.oblast_calls.append(max_requests)
+        if self.down:
+            raise ApiError("down")
+        return None if self.too_big else self.records
+
+
+class OblastWideTests(unittest.TestCase):
+    """Owner, 28.11 (B): every emergency in the oblast at once when that takes fewer requests than one per street."""
+
+    def setUp(self):
+        self.sent = []
+        self.power = FakeOblast()
+        self.state = BotState()
+        self.bot = Bot(FakeDirectory(), lambda chat, text, buttons: self.sent.append((chat, text)), self.state,
+                       emergency=self.power)
+        self.now = datetime(2026, 11, 28, 13, 0, tzinfo=KYIV)
+        for chat, street, house in (("7", "Молодіжна", "12"), ("8", "Хутірська", "1"),
+                                    ("9", "Левка Лук'яненка", "3")):
+            self.state.subs[chat] = Subscription(3, 1, f"с. Улянівка, вул. {street}", street_id="1", house=house,
+                                                 rem="Романівський")
+        elsewhere = record(2, "12")
+        elsewhere["street"] = "/api/pw_streets/999"  # an IRI instead of an object: another street, same house
+        self.power.records = [record(1, "12"), elsewhere]
+
+    def test_three_streets_use_the_oblast_list_and_pick_the_right_street(self):
+        self.assertEqual(self.bot.check_emergencies(self.now), 1)
+        self.assertEqual(self.power.oblast_calls, [3], "allowed as many requests as one per street would take")
+        self.assertEqual(self.power.calls, [], "no request per street")
+        self.assertEqual([c for c, _t in self.sent], [7], "only the house on the matching street")
+
+    def test_too_many_pages_falls_back_to_one_request_per_street_for_an_hour(self):
+        self.power.too_big = True
+        self.bot.check_emergencies(self.now)
+        self.assertEqual(len(self.power.calls), 3, "per street instead")
+        self.assertEqual([c for c, _t in self.sent], [7])
+        self.bot.check_emergencies(self.now + timedelta(minutes=30))
+        self.assertEqual(self.power.oblast_calls, [3], "not tried again within the hour")
+        self.bot.check_emergencies(self.now + timedelta(minutes=61))
+        self.assertEqual(len(self.power.oblast_calls), 2)
+
+    def test_service_down_is_counted_once(self):
+        self.power.down = True
+        self.assertEqual(self.bot.check_emergencies(self.now), 0)
+        self.assertEqual(self.bot.stats["failure:ztoe_emergency"], 1)
+        self.assertEqual(self.power.calls, [])
+
+    def test_one_street_stays_per_street(self):
+        for chat in ("8", "9"):
+            del self.state.subs[chat]
+        self.bot.check_emergencies(self.now)
+        self.assertEqual((self.power.oblast_calls, len(self.power.calls)), ([], 1), "1 request beats 2")
+
+
+class OblastClientTests(unittest.TestCase):
+    def test_pages_are_counted_first_and_fetched_only_within_the_budget(self):
+        from unittest import mock
+        from svitlo_notifier.emergency import PowerOnClient
+        page = lambda n, more: {"hydra:totalItems": 40, "hydra:member": [{"id": i} for i in range(n)],
+                                "hydra:view": {"hydra:next": "next"} if more else {}}
+        answers = {(1, 2): {"hydra:totalItems": 0, "hydra:member": []}, (1, 1): page(30, True), (2, 1): page(10, False)}
+        asked = []
+
+        def fake_get(path, page=1, typeOff=None, switchSubReason=None):
+            asked.append((page, typeOff))
+            return answers[(page, typeOff)]
+        client = PowerOnClient()
+        with mock.patch.object(client, "_get", side_effect=fake_get):
+            self.assertIsNone(client.oblast_accidents(max_requests=2), "1 + 2 pages needed: over budget")
+            self.assertEqual(len(asked), 2, "only the first page of each filter")
+            asked.clear()
+            self.assertEqual(len(client.oblast_accidents(max_requests=5)), 40)
+            self.assertEqual(asked, [(1, 2), (1, 1), (2, 1)])

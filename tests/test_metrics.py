@@ -288,3 +288,42 @@ class ZtoeRequestLogTests(unittest.TestCase):
         record = metrics_record(Bot(FakeDirectory(), lambda *_a: None, state), {}, 0, 0)
         self.assertEqual(record["ztoe_requests"].get("address"), [0, 1])
         self.assertNotIn("179877", json.dumps(record), "no street ids on the public dashboard")
+
+
+class BackOffTests(unittest.TestCase):
+    """Owner, 28.11 (A): after 2 failures in a row a ZTOE service is paused for 15 minutes, then tried again."""
+
+    def setUp(self):
+        from svitlo_notifier.api import RequestLog
+        self.t = 1_000_000.0
+        self.log = RequestLog(clock=lambda: self.t)
+
+    def test_pause_after_two_failures_then_one_retry(self):
+        from svitlo_notifier.api import ApiPaused
+        self.log.note("api-schedule.php", ok=False)
+        self.log.check("api-schedule.php")  # one failure: still allowed
+        self.log.note("api-address.php", ok=False)  # the same site
+        with self.assertRaises(ApiPaused):
+            self.log.check("api-rem.php")
+        self.log.check("pw_accidents")  # the emergency service is separate
+        self.assertIn("site", self.log.paused())
+        self.t += 15 * 60
+        self.log.check("api-schedule.php")  # after 15 minutes: one try
+        self.log.note("api-schedule.php", ok=False)
+        with self.assertRaises(ApiPaused):
+            self.log.check("api-schedule.php")  # failed again: paused again at once
+        self.t += 15 * 60
+        self.log.note("api-schedule.php", ok=True)
+        self.log.check("api-schedule.php")
+        self.assertEqual(self.log.paused(), {})
+
+    def test_a_paused_site_makes_no_request(self):
+        from unittest import mock
+        from svitlo_notifier import api
+        log = api.RequestLog(clock=lambda: self.t)
+        log.note("api-schedule.php", ok=False)
+        log.note("api-schedule.php", ok=False)
+        with mock.patch.object(api, "REQUESTS", log), mock.patch.object(api.urllib.request, "urlopen") as urlopen:
+            with self.assertRaises(api.ApiPaused):
+                api.GpvClient().schedule(1, 2)
+            urlopen.assert_not_called()

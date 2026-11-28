@@ -408,6 +408,7 @@ def metrics_record(bot: Bot, me: dict, processed: int, seconds: float) -> dict:
         "failures": groups["failure"],
         # Requests to ZTOE in this window by type, [ok, failed], and when each type last succeeded (owner, 28.11)
         **dict(zip(("ztoe_requests", "ztoe_last_ok"), REQUESTS.take())),
+        "ztoe_paused": REQUESTS.paused(),  # service -> paused until (back-off after failures, owner 28.11)
         # Discovery (D8): topics of the texts the bot did not understand, counts only. The texts stay on the server.
         "freetext": groups.get("freetext", {}),
         "schedule_events": bot.schedule_events,

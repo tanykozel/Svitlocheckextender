@@ -34,6 +34,7 @@ class PowerOnClient:
     def _get(self, path: str, **params: Any) -> Any:
         params = {k: v for k, v in params.items() if v != ""}  # an unknown district is left out, not sent empty
         url = urllib.parse.urljoin(self.base_url, path) + "?" + urllib.parse.urlencode(params)
+        REQUESTS.check(path)  # back-off: no request while the emergency service is paused after failures
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/ld+json"})
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -62,6 +63,32 @@ class PowerOnClient:
         items: list[dict] = []
         for street_id in str(street_ids).split(","):
             items += self._street_accidents(otg_id, city_id, street_id)
+        return items
+
+    # The emergency records only, filtered by the service itself (owner's tests, 28.11: 13,230 records in all,
+    # 120 emergencies; 30 per page, page size fixed). The same rule as emergencies() below.
+    EMERGENCY_FILTERS = ({"typeOff": 2}, {"typeOff": 1, "switchSubReason": 0})
+    MAX_PAGES = 50  # a safety cap per filter
+
+    def oblast_accidents(self, max_requests: int) -> list[dict] | None:
+        """Every current emergency in the oblast, or None when that would take more than `max_requests`
+        requests (then one request per street is cheaper). Costs one request per filter to find out."""
+        firsts = [(f, self._get("pw_accidents", page=1, **f)) for f in self.EMERGENCY_FILTERS]
+        needed = 0
+        for _f, data in firsts:
+            total = int(data.get("hydra:totalItems", 0)) if isinstance(data, dict) else 0
+            per_page = max(1, len(self._members(data)))
+            needed += max(1, -(-total // per_page))  # pages, rounded up
+        if needed > max_requests:
+            return None
+        items: list[dict] = []
+        for f, data in firsts:
+            items += self._members(data)
+            page = 1
+            while isinstance(data, dict) and data.get("hydra:view", {}).get("hydra:next") and page < self.MAX_PAGES:
+                page += 1
+                data = self._get("pw_accidents", page=page, **f)
+                items += self._members(data)
         return items
 
     def _street_accidents(self, otg_id: int | str, city_id: int | str, street_id: str) -> list[dict]:
