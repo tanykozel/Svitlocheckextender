@@ -34,6 +34,7 @@ class DashboardCounterTests(unittest.TestCase):
         self.bot.process_updates([msg(5, 5, "сусли")])
         self.bot.process_updates([{"update_id": 6, "callback_query": {
             "id": "q", "data": "s:179889", "message": {"chat": {"id": 5}}}}])
+        self.bot.process_updates([msg(11, 5, "1")])  # the house (owner, 01.12: always asked)
         self.bot.process_updates([msg(7, 6, "привіт"), msg(8, 7, "/foo"),
                                   {"update_id": 9, "message": {"chat": {"id": 8}, "sticker": {}}}])
         self.bot.process_updates([msg(10, 5, "/stop")])
@@ -41,7 +42,7 @@ class DashboardCounterTests(unittest.TestCase):
         self.assertEqual(stats["request:/start"], 1)
         self.assertEqual(stats["request:superseded"], 1)
         self.assertEqual(stats["request:button"], 2)
-        self.assertEqual(stats["request:quiz_answer"], 2)
+        self.assertEqual(stats["request:quiz_answer"], 3, "town, the not-found answer, and the house")
         self.assertEqual(stats["request:unknown_text"], 1)
         self.assertEqual(stats["request:unknown_command"], 1)
         self.assertEqual(stats["request:media"], 1)

@@ -843,13 +843,11 @@ class Bot:
         street_name = session.get("names", {}).get(street_id, "")
         session.update({"step": "house", "street": street_id, "street_name": street_name})
         found = resolve_queue(self._addresses(street_id), "")
-        if isinstance(found, tuple):
-            # The whole street is in one queue: no need to ask for the house.
-            self.subscribe(chat_id, *found, self._label(session), street_id=street_id)
-        elif found == "missing":
+        if found == "missing":
             self.send(chat_id, "Ой, на цій вулиці не знайшла будинків 😕 Спробуй /start ще раз.", None)
         else:
-            # Several queues, or none yet (0.0): the house decides. 0.0 is never taken without the person's say-so.
+            # The house is always asked (owner, 01.12), even when the whole street is in one queue today: emergency
+            # alerts then name only the person's house, and a later street split needs no extra step.
             self.send(chat_id, "4/4. Напиши номер будинку (наприклад: 12 або 12А):", None)
 
     def pick_house(self, chat_id: int, text: str) -> None:

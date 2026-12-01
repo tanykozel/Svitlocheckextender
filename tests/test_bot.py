@@ -94,9 +94,14 @@ class BotTests(unittest.TestCase):
         self.assertNotIn("42", self.state.sessions)
         self.assertEqual(self.state.offset, last_update[-1]["update_id"] + 1, "offset confirms handled updates")
 
-    def test_street_with_one_queue_skips_house_question(self):
+    def test_house_is_asked_even_when_the_whole_street_is_one_queue(self):
+        # Owner, 01.12: the house is mandatory (emergency alerts name only the person's house).
         self.bot.process_updates(self.updates("/start", "btn:r:16", "Сусли", "btn:s:179889"))
+        self.assertIn("4/4", self.last()[1])
+        self.assertNotIn("42", self.state.subs, "not subscribed without a house")
+        self.bot.process_updates(self.updates("1"))
         self.assertIn("черга 2.2", self.last()[1])
+        self.assertEqual(self.state.subs["42"].house, "1")
 
     def test_big_town_asks_to_type_street(self):
         self.bot.process_updates(self.updates("/start", "btn:r:16", "btn:c:16823"))
@@ -172,7 +177,7 @@ class BotTests(unittest.TestCase):
         self.assertEqual(bot.send_alerts(now), 0, "no duplicates on the next tick")
 
     def test_state_round_trip(self):
-        self.bot.process_updates(self.updates("/start", "btn:r:16", "Сусли", "btn:s:179889"))
+        self.bot.process_updates(self.updates("/start", "btn:r:16", "Сусли", "btn:s:179889", "1"))
         restored = BotState.from_dict(self.state.to_dict())
         self.assertEqual(restored.subs["42"].queue, 2)
         self.assertEqual(restored.offset, self.state.offset)
@@ -201,7 +206,7 @@ class AddressAndSettingsTests(BotTests.__base__):
         return self.sent[-1]
 
     def subscribe_sadova(self):
-        return self.say("/start", "btn:r:16", "Сусли", "btn:s:179889")
+        return self.say("/start", "btn:r:16", "Сусли", "btn:s:179889", "3")
 
     def test_start_when_subscribed_just_shows_the_address_without_asking(self):
         self.subscribe_sadova()

@@ -69,7 +69,7 @@ As a friend of the owner, I want to pick my address in the bot so that I get ale
 - An exact name wins; several partial matches are offered as buttons; too many asks to be more specific.
 - *Given* a typed answer that isn't found, *then* «Не знайшла такий район / населений пункт / таку вулицю / будинок …
   🤔 Перевір написання і спробуй ще раз.», and the step keeps waiting.
-- *Given* the whole street is one queue, *then* the house question is skipped.
+- The house number is **always** asked, even when the whole street is in one queue today (owner, 01.12; until then the house step was skipped for such streets). Emergency alerts then name only the person's house, and a later street split needs no extra step. Subscriptions made before keep working as whole-street subscriptions.
 - *Then* «✅ Готово! <address>: черга X.Y. Тепер я попереджатиму тебе за 30 хв…».
 - Street names are matched without apostrophes: «Лукяненка» finds «вул. Левка Лук'яненка» (owner, 28.11).
 - *Given* /stop or blocking the bot, *then* alerts stop. *Given* a lookup error, *then* «Ой, щось пішло не так… Спробуй /start трохи пізніше.»
