@@ -20,7 +20,7 @@ change, tells you **how long** each outage lasts, and lets you know when the **s
 ### Getting started
 1. Open **https://t.me/svitlo_lyusia_zt_bot** and press **Start**.
 2. Answer 4 questions with buttons **or** by typing: **district → town/village → street → house number**.
-   For example, type «звягельський», then «сусли». If the street is all in one queue, the house question is skipped.
+   For example, type «звягельський», then «сусли». The house number is always asked, even when the whole street is in one queue.
 3. Люся confirms: «✅ Готово! с. Сусли, вул. Центральна 5: черга 1.2. Тепер я попереджатиму тебе за 30 хв…»
 
 If something isn't found, Люся asks you to check the spelling and waits for a corrected answer.
