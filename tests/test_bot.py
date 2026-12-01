@@ -370,6 +370,44 @@ class QueueChangeTests(unittest.TestCase):
         self.bot.refresh_queues(self.t0 + timedelta(hours=6))
         self.assertEqual(self.calls, ["179892"])
 
+    def test_quiet_street_is_checked_less_often_and_a_change_starts_over(self):
+        # Owner, 01.12: adaptive re-check, 2 h -> 6 h -> 12 h -> 24 h while the queue stays the same.
+        sub = self.sub(1, "179892", "12а")  # stays 3.1
+        h = lambda hours: self.t0 + timedelta(hours=hours)
+        for at, expected in ((2, 1), (7, 1), (8, 2), (19, 2), (20, 3), (43, 3), (44, 4), (67, 4), (68, 5), (92, 6)):
+            self.bot.refresh_queues(h(at))
+            self.assertEqual(len(self.calls), expected, f"at +{at} h")
+        self.assertEqual(sub.recheck_level, 3, "capped at 24 h")
+        self.rows["179892"] = [{"id": "1", "name": "12А - побутові споживачі", "cherga": 4, "pidcherga": 2}]
+        self.bot.refresh_queues(h(116))  # 92 h + 24 h
+        self.assertEqual((sub.queue, sub.subqueue, sub.recheck_level), (4, 2, 0), "moved: back to every 2 h")
+        self.bot.refresh_queues(h(118))
+        self.assertEqual(len(self.calls), 8)
+
+    def test_address_without_a_queue_keeps_the_base_interval(self):
+        sub = self.sub(1, "179892", "12а", queue=(0, 0))
+        self.rows["179892"] = [{"id": "1", "name": "12А - побутові споживачі", "cherga": 0, "pidcherga": 0}]
+        for at in (2, 4, 6):
+            self.bot.refresh_queues(self.t0 + timedelta(hours=at))
+        self.assertEqual((len(self.calls), sub.recheck_level), (3, 0), "D10: «перевіряю кожні 2 години»")
+
+    def test_a_street_is_read_once_for_all_its_subscribers_when_one_is_due(self):
+        quiet = self.sub(1, "179892", "12а")
+        quiet.recheck_level = 3  # next check only after 24 h
+        self.sub(2, "179892", "14", queue=(5, 2))  # due at +2 h
+        self.bot.refresh_queues(self.t0 + timedelta(hours=2))
+        self.assertEqual(self.calls, ["179892"])
+        self.assertEqual(quiet.checked_at, (self.t0 + timedelta(hours=2)).isoformat(), "served by the same request")
+
+    def test_a_street_the_quiz_just_loaded_is_not_requested_again(self):
+        # Owner, 01.12: the quiz's lookup counts as a re-check for everyone on that street.
+        self.sub(1, "179892", "12а")
+        self.bot._addresses("179892")  # what the address quiz does
+        self.calls.clear()
+        self.bot.refresh_queues(datetime.now(KYIV) + timedelta(minutes=1))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.bot.stats["outcome:recheck_reused"], 1)
+
     def test_missing_house_and_split_street_warn_once_and_keep_old_queue(self):
         house_sub = self.sub(1, "179892", "12а")
         street_sub = self.sub(2, "179889", "", queue=(2, 2))

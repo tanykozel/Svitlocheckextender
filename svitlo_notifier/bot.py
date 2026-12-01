@@ -39,6 +39,10 @@ MENU = [
     ("help", "Про Люсю і допомога"),
 ]
 DEFAULT_LEAD = 30
+# Adaptive address re-check (owner, 01.12): × the base interval (SVITLO_RECHECK_HOURS, 2 h) after 0, 1, 2, 3+ quiet
+# re-checks in a row: 2 h -> 6 h -> 12 h -> 24 h. Addresses without a queue (0.0) or with a problem stay at the base.
+RECHECK_STEPS = (1, 3, 6, 12)
+FRESH_FOR = timedelta(minutes=30)  # a street the address quiz has just loaded counts as re-checked
 # Chats clean themselves (owner, 16.10): messages older than this are deleted. Telegram lets a bot delete
 # messages in a private chat only while they are less than 48 hours old, so 46 h leaves a safe margin.
 CLEAN_AFTER = 46 * 3600
@@ -323,6 +327,9 @@ class Subscription:
     em_link: str = ""
     em_linked_at: str = ""
     em_sent: dict[str, str] = field(default_factory=dict)  # emergency start -> end times told, comma-separated
+    # Adaptive address re-check (owner, 01.12): how many re-checks in a row found the same queue; a quiet street
+    # is re-checked less often (RECHECK_STEPS), any change starts again at the base interval.
+    recheck_level: int = 0
 
     def household(self) -> bool | None:
         return {"home": True, "business": False}.get(self.kind)
@@ -332,7 +339,7 @@ class Subscription:
                 "lead_minutes": self.lead_minutes, "street_id": self.street_id, "house": self.house,
                 "checked_at": self.checked_at, "problem": self.problem, "alerts": self.alerts.to_dict(),
                 "bot_id": self.bot_id, "kind": self.kind, "rem": self.rem, "em_link": self.em_link,
-                "em_linked_at": self.em_linked_at, "em_sent": self.em_sent}
+                "em_linked_at": self.em_linked_at, "em_sent": self.em_sent, "recheck_level": self.recheck_level}
 
     @classmethod
     def from_dict(cls, raw: dict) -> "Subscription":
@@ -343,7 +350,7 @@ class Subscription:
                    str(raw.get("checked_at", "")), str(raw.get("problem", "")),
                    int(raw["bot_id"]) if raw.get("bot_id") is not None else None, str(raw.get("kind", "")),
                    str(raw.get("rem", "")), str(raw.get("em_link", "")), str(raw.get("em_linked_at", "")),
-                   {str(k): str(v) for k, v in raw.get("em_sent", {}).items()})
+                   {str(k): str(v) for k, v in raw.get("em_sent", {}).items()}, int(raw.get("recheck_level", 0)))
 
 
 def _ref_id(ref) -> str:
@@ -511,6 +518,7 @@ class Bot:
         self.emergency_every = timedelta(minutes=15)  # owner, 28.11 (was 10)
         # Address -> queue re-check per street (owner, 16.10: 2 h; a setting since 01.12, SVITLO_RECHECK_HOURS)
         self.recheck_every = timedelta(hours=2)
+        self._fresh: dict[str, tuple[datetime, list[dict]]] = {}  # street -> (when, houses) loaded by the quiz
         self._oblast_retry_at: datetime | None = None  # when to try the oblast-wide check again (None = now)
         self._echo: dict[str, str] = {}  # chat -> «✅ official name» to put on top of the next message
         self._delete = delete
@@ -834,7 +842,7 @@ class Bot:
         session = self._session(str(chat_id))
         street_name = session.get("names", {}).get(street_id, "")
         session.update({"step": "house", "street": street_id, "street_name": street_name})
-        found = resolve_queue(self.dir.addresses(street_id), "")
+        found = resolve_queue(self._addresses(street_id), "")
         if isinstance(found, tuple):
             # The whole street is in one queue: no need to ask for the house.
             self.subscribe(chat_id, *found, self._label(session), street_id=street_id)
@@ -846,7 +854,7 @@ class Bot:
 
     def pick_house(self, chat_id: int, text: str) -> None:
         session = self._session(str(chat_id))
-        rows = self.dir.addresses(session["street"])
+        rows = self._addresses(session["street"])
         exact = [h for h in listed_houses(rows) if normalize(h) == normalize(text)] if text.strip() else []
         if exact:
             self._house_found(chat_id, rows, exact[0], text)
@@ -868,13 +876,13 @@ class Bot:
         options = session.get("houses", [])
         if not index.isdigit() or int(index) >= len(options):
             return
-        self._house_found(chat_id, self.dir.addresses(session["street"]), options[int(index)], options[int(index)])
+        self._house_found(chat_id, self._addresses(session["street"]), options[int(index)], options[int(index)])
 
     def kind_chosen(self, chat_id: int, kind: str) -> None:
         session = self._session(str(chat_id))
         if kind not in ("home", "business") or not session.get("house"):
             return
-        found = resolve_queue(self.dir.addresses(session["street"]), session["house"], kind == "home")
+        found = resolve_queue(self._addresses(session["street"]), session["house"], kind == "home")
         if isinstance(found, tuple):
             self.subscribe(chat_id, *found, self._label(session), street_id=session["street"],
                            house=session["house"], kind=kind)
@@ -915,7 +923,7 @@ class Bot:
     def house_help(self, chat_id: int, choice: str) -> None:
         session = self._session(str(chat_id))
         if choice == "list":
-            houses = listed_houses(self.dir.addresses(session["street"]))
+            houses = listed_houses(self._addresses(session["street"]))
             typed = re.match(r"\d+", session.get("typed_house", ""))
             if len(houses) > MAX_HOUSE_BUTTONS and typed:  # a long street: the numbers closest to what was typed
                 def distance(house: str) -> int:
@@ -1146,6 +1154,13 @@ class Bot:
         self.stats["outcome:broadcast"] += sent
         return sent
 
+    def _addresses(self, street_id: str) -> list[dict]:
+        """A street's houses for the address quiz, remembered for a while so the re-check can reuse them
+        (owner, 01.12: one request less per street someone has just looked up)."""
+        rows = self.dir.addresses(street_id)
+        self._fresh[str(street_id)] = (datetime.now(KYIV), rows)
+        return rows
+
     def _ztoe_failed(self, exc: Exception, failure: str) -> None:
         """Count a ZTOE failure for the dashboard. A request skipped while the service is paused (back-off) was
         never sent, so it is not a failure: counted apart (owner, 28.11: «Failures» showed 134 for 2 real ones)."""
@@ -1236,23 +1251,39 @@ class Bot:
         every = self.recheck_every if every is None else every
         changed = 0
         streets: dict[str, list[dict] | None] = {}
+
+        def due(sub: Subscription) -> bool:
+            if not sub.checked_at:
+                return True
+            quiet = sub.queue > 0 and not sub.problem  # 0.0 and problem addresses keep the base interval
+            step = RECHECK_STEPS[min(sub.recheck_level, len(RECHECK_STEPS) - 1)] if quiet else 1
+            return now - datetime.fromisoformat(sub.checked_at) >= every * step
+
+        # A street is read when any of its subscribers is due, and then serves all of them.
+        due_streets = {sub.street_id for sub in self.state.subs.values() if sub.street_id and due(sub)}
         for chat, sub in list(self.state.subs.items()):
-            if not sub.street_id:
-                continue
-            if sub.checked_at and now - datetime.fromisoformat(sub.checked_at) < every:
+            if not sub.street_id or sub.street_id not in due_streets:
                 continue
             if sub.street_id not in streets:
-                try:
-                    streets[sub.street_id] = self.dir.addresses(sub.street_id)
-                except ApiError as exc:
-                    self._ztoe_failed(exc, "ztoe")
-                    print(f"warning: addresses for a subscriber's street unavailable: {exc}")  # no street id in logs
-                    streets[sub.street_id] = None
+                fresh = self._fresh.get(sub.street_id)
+                if fresh and timedelta(0) <= now - fresh[0] < FRESH_FOR:
+                    streets[sub.street_id] = fresh[1]  # the address quiz has just loaded it: no request
+                    self.stats["outcome:recheck_reused"] += 1
+                else:
+                    try:
+                        streets[sub.street_id] = self.dir.addresses(sub.street_id)
+                    except ApiError as exc:
+                        self._ztoe_failed(exc, "ztoe")
+                        print(f"warning: addresses for a subscriber's street unavailable: {exc}")  # no street id
+                        streets[sub.street_id] = None
             rows = streets[sub.street_id]
             if rows is None:
                 continue  # try again next tick
             found = resolve_queue(rows, sub.house, sub.household())  # the home/business choice is kept
             sub.checked_at = now.isoformat()
+            # Adaptive interval: the same queue again = a quiet street, checked less often; anything else = start over
+            quiet = isinstance(found, tuple) and found == (sub.queue, sub.subqueue)
+            sub.recheck_level = min(sub.recheck_level + 1, len(RECHECK_STEPS) - 1) if quiet else 0
             if found == "no_queue":
                 continue  # 0.0 is not a queue: keep following the last real one
             try:

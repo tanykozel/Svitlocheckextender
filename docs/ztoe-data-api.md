@@ -24,7 +24,7 @@ All requests are HTTPS `GET`, JSON responses, User-Agent
 | # | Request type | Endpoint (as-is) | Purpose | Trigger | Frequency | Grows with |
 |---|---|---|---|---|---|---|
 | R1 | **Schedule** | `www.ztoe.com.ua/gpv/api/api-schedule.php?cherga_id=&pidcherga_id=` | Half-hour slots for today and tomorrow: `cherga, pidcherga, date, span, color` (`white` on, `red` off, `yellow` possible) | Background timer | **Every 15 min per queue in use** (was 10 until 28.11) | Queues in use: **max 12** |
-| R2 | Address re-check | `…/api-address.php?street_id=` | Houses of a street with their queue: `id, name, cherga, pidcherga` (ZTOE sometimes moves houses to another queue) | Background timer | Every 2 h per street (setting `SVITLO_RECHECK_HOURS`) | Different streets |
+| R2 | Address re-check | `…/api-address.php?street_id=` | Houses of a street with their queue: `id, name, cherga, pidcherga` (ZTOE sometimes moves houses to another queue) | Background timer | Per street, **adaptive**: every 2 h, and 6 h → 12 h → 24 h while the queue stays the same (base: `SVITLO_RECHECK_HOURS`); a street the address quiz has just loaded is not requested again | Different streets (≈1 a day per quiet street) |
 | R3 | District list | `…/api-rem.php` | `id, name` of the 11 districts (РЕМ) | Address quiz (new user) | At most once a day (cached 24 h) | – |
 | R4 | Town list | `…/api-city.php?rem_id=` | `id, name, rem_id` | Address quiz | At most once a day per district (cached) | Districts used |
 | R5 | Street list | `…/api-street.php?city_id=` | `id, name` | Address quiz | At most once a day per town (cached) | Towns used |
@@ -54,7 +54,8 @@ Key facts for ZTOE:
   there are at most 12 queues, so at most **1,152 schedule requests a day**.
 - Each request is one small JSON file, the same one ZTOE's own page loads. One person opening the schedule page in a
   browser makes dozens of requests (page, scripts, images), and the bot saves its subscribers from doing that.
-- What grows with users is per street: R2 (every 2 h, can be relaxed to 6 h). R7 (emergencies) no longer grows:
+- What grows with users is per street: R2, now adaptive (a quiet street ≈ 1 request a day instead of 12; at 1,000
+  users roughly 400–1,000 a day instead of ~4,800). R7 (emergencies) no longer grows:
   the bot reads the oblast's emergency list (filtered by the service) when that is cheaper.
 
 ## 5. To-be: the official feed we would like (proposal)
