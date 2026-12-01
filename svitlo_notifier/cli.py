@@ -223,6 +223,7 @@ def cmd_bot(args: argparse.Namespace) -> int:
               show_choice=lambda chat, message, text: show_choice(token, chat, message, text),
               emergency=PowerOnClient() if args.forever else None)
     bot.emergency_every = timedelta(minutes=args.emergency_every)
+    bot.recheck_every = timedelta(hours=args.recheck_hours)
 
     def read_and_answer(wait: int) -> int:
         try:
@@ -473,10 +474,13 @@ def build_parser() -> argparse.ArgumentParser:
                      help="with --forever: write one dashboard record per window into this folder")
     bot.add_argument("--metrics-every", type=float, default=10, help="with --forever: window length in minutes")
     bot.add_argument("--ztoe-every", type=float, default=float(os.environ.get("SVITLO_ZTOE_EVERY_MINUTES") or 15),
-                     help="with --forever: read the ZTOE schedules every N minutes in the background (default 10)")
+                     help="with --forever: read the ZTOE schedules every N minutes in the background (default 15)")
+    bot.add_argument("--recheck-hours", type=float, default=float(os.environ.get("SVITLO_RECHECK_HOURS") or 2),
+                     help="re-check each subscriber's street for a queue change every N hours (default 2; "
+                          "the only ZTOE load that grows with users: 12 requests a day per street at 2 h)")
     bot.add_argument("--emergency-every", type=float,
                      default=float(os.environ.get("SVITLO_EMERGENCY_EVERY_MINUTES") or 15),
-                     help="with --forever: check emergency outages for subscribers' streets every N minutes (10)")
+                     help="with --forever: check emergency outages for subscribers' streets every N minutes (default 15)")
     bot.set_defaults(func=cmd_bot)
 
     dash = sub.add_parser("metrics-merge", help="add a bot run's numbers to the dashboard data files")

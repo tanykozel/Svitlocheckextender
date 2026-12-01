@@ -24,7 +24,7 @@ All requests are HTTPS `GET`, JSON responses, User-Agent
 | # | Request type | Endpoint (as-is) | Purpose | Trigger | Frequency | Grows with |
 |---|---|---|---|---|---|---|
 | R1 | **Schedule** | `www.ztoe.com.ua/gpv/api/api-schedule.php?cherga_id=&pidcherga_id=` | Half-hour slots for today and tomorrow: `cherga, pidcherga, date, span, color` (`white` on, `red` off, `yellow` possible) | Background timer | **Every 15 min per queue in use** (was 10 until 28.11) | Queues in use: **max 12** |
-| R2 | Address re-check | `…/api-address.php?street_id=` | Houses of a street with their queue: `id, name, cherga, pidcherga` (ZTOE sometimes moves houses to another queue) | Background timer | Every 2 h per street | Different streets |
+| R2 | Address re-check | `…/api-address.php?street_id=` | Houses of a street with their queue: `id, name, cherga, pidcherga` (ZTOE sometimes moves houses to another queue) | Background timer | Every 2 h per street (setting `SVITLO_RECHECK_HOURS`) | Different streets |
 | R3 | District list | `…/api-rem.php` | `id, name` of the 11 districts (РЕМ) | Address quiz (new user) | At most once a day (cached 24 h) | – |
 | R4 | Town list | `…/api-city.php?rem_id=` | `id, name, rem_id` | Address quiz | At most once a day per district (cached) | Districts used |
 | R5 | Street list | `…/api-street.php?city_id=` | `id, name` | Address quiz | At most once a day per town (cached) | Towns used |

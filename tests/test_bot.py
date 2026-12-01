@@ -361,6 +361,15 @@ class QueueChangeTests(unittest.TestCase):
         self.assertEqual(self.calls, ["179892"], "one request serves both subscribers")
         self.assertEqual(self.sent, [])
 
+    def test_the_interval_is_a_setting(self):
+        # Owner, 01.12: SVITLO_RECHECK_HOURS; 6 h cuts these requests to a third.
+        self.bot.recheck_every = timedelta(hours=6)
+        self.sub(1, "179892", "12а")
+        self.bot.refresh_queues(self.t0 + timedelta(hours=5))
+        self.assertEqual(self.calls, [], "not before 6 hours")
+        self.bot.refresh_queues(self.t0 + timedelta(hours=6))
+        self.assertEqual(self.calls, ["179892"])
+
     def test_missing_house_and_split_street_warn_once_and_keep_old_queue(self):
         house_sub = self.sub(1, "179892", "12а")
         street_sub = self.sub(2, "179889", "", queue=(2, 2))

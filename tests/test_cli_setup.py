@@ -297,3 +297,6 @@ class IntervalDefaultsTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=True):
             args = build_parser().parse_args(["bot"])
         self.assertEqual((args.ztoe_every, args.emergency_every), (15, 15))
+        self.assertEqual(args.recheck_hours, 2, "address re-check: every 2 h unless SVITLO_RECHECK_HOURS says otherwise")
+        with mock.patch.dict("os.environ", {"SVITLO_RECHECK_HOURS": "6"}, clear=True):
+            self.assertEqual(build_parser().parse_args(["bot"]).recheck_hours, 6)

@@ -509,6 +509,8 @@ class Bot:
         self._show_choice = show_choice
         self.emergency = emergency  # ZTOE's emergency-outage service; None = emergency alerts off
         self.emergency_every = timedelta(minutes=15)  # owner, 28.11 (was 10)
+        # Address -> queue re-check per street (owner, 16.10: 2 h; a setting since 01.12, SVITLO_RECHECK_HOURS)
+        self.recheck_every = timedelta(hours=2)
         self._oblast_retry_at: datetime | None = None  # when to try the oblast-wide check again (None = now)
         self._echo: dict[str, str] = {}  # chat -> «✅ official name» to put on top of the next message
         self._delete = delete
@@ -1225,12 +1227,13 @@ class Bot:
         chat = str(message.get("chat", {}).get("id"))
         return "quiz_answer" if self.state.sessions.get(chat, {}).get("step") else "unknown_text"
 
-    def refresh_queues(self, now: datetime, every: timedelta = timedelta(hours=2)) -> int:
+    def refresh_queues(self, now: datetime, every: timedelta | None = None) -> int:
         """Re-check each subscriber's address; follow ZTOE when it moves the address to another queue.
 
         One address request per street, at most every `every` (2 h, owner 16.10: streets get split
         into several queues when the power situation gets worse). Returns how many queues changed.
         """
+        every = self.recheck_every if every is None else every
         changed = 0
         streets: dict[str, list[dict] | None] = {}
         for chat, sub in list(self.state.subs.items()):
