@@ -1,0 +1,1 @@
+{"2026-12-18":{"runs":12,"failed_runs":0,"requests":0,"alerts":0,"failures":{"ztoe":8},"subscribers_max":11,"subscribers_last":11},"2026-12-19":{"runs":137,"failed_runs":0,"requests":0,"alerts":0,"failures":{"ztoe":93,"telegram_read":4},"subscribers_max":11,"subscribers_last":11}}
